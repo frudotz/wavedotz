@@ -71,8 +71,9 @@ def test_index(prefs: Preferences) -> None:
     idx.reindex()
     assert before == [tuple(r) for r in prefs.db.all("SELECT * FROM memory_docs")]
     hits = idx.search("ışık izmir", "trap")
-    assert {h.status for h in hits[:2]} == {"confirmed", "approved"}
-    assert len(hits) == 3 and hits[-1].status == "candidate"
+    assert hits[0].status == "approved"
+    assert "confirmed" not in {h.status for h in hits}  # nota elle yazılan onay geçersizdir
+    assert {h.status for h in hits[1:]} == {"candidate", "note"} and len(hits) == 3
     assert not idx.search("isik", "rock")
     for q in ['" * (', "x' --", "\0", "yok OR x*", "title:yok"]:
         assert not idx.search(q)

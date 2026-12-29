@@ -5,6 +5,11 @@ from .preferences import Preferences
 from .vault import Vault
 
 
+def note(feedback: FeedbackIn, fid: str, at: str) -> tuple[str, dict, str]:
+    meta = feedback.model_dump(mode="json", exclude={"comment"})
+    return f"06-Feedback/{fid}.md", dict(meta, id=fid, kind="feedback", created_at=at), feedback.comment
+
+
 def record(db: Database, feedback: FeedbackIn, vault: Vault | None = None) -> str:
     fid, at = new_id("feedback"), now()
     with db.tx() as conn:
@@ -14,9 +19,7 @@ def record(db: Database, feedback: FeedbackIn, vault: Vault | None = None) -> st
             fid, feedback.revision_id, feedback.decision, feedback.ratings.model_dump_json(),
             feedback.comment, feedback.target, feedback.genre, at))
         vault = vault or Vault(db.path.parent / "ProducerVault")
-        meta = feedback.model_dump(mode="json", exclude={"comment"})
-        vault.write_note(f"06-Feedback/{fid}.md", dict(meta, id=fid, kind="feedback", created_at=at),
-                         feedback.comment)
+        vault.write_note(*note(feedback, fid, at))
     return fid
 
 

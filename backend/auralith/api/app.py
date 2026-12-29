@@ -122,7 +122,7 @@ def create_app(s: Services, token: str) -> FastAPI:
     def public(run: dict | None) -> dict | None:
         return run and {k: run[k] for k in (
             "id", "project_id", "prompt", "mode", "status", "base_revision", "summary", "error", "plan", "start_at",
-            "end_at", "budget", "calls_used")}
+            "end_at", "budget", "calls_used", "result_revision_id")}
 
     @app.get("/v1/health")
     def health():

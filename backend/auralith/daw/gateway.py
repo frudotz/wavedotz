@@ -1,6 +1,7 @@
 """DAW'a yazan tek yer: kilit, bayat plan reddi, kontrol noktası, geri okuma, geri dönüş."""
 from __future__ import annotations
 
+import shutil
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -60,19 +61,38 @@ class Gateway:
     def plan(self, run_id: str, project: dict, proposal: Proposal, scope: Scope, mode: Mode) -> Plan:
         snap = self.store.snapshot(project["active_revision_id"])
         risk, diff, _ = ops.review(snap, proposal, scope, self.capabilities())
+        digests: dict[str, str] = {}
+        if mode != Mode.READ_ONLY:
+            with self.lock:
+                for op, d in zip(proposal.operations, diff):
+                    seen = self._notes(snap, op)
+                    if seen and f"{op.pattern}:{op.channel}" not in digests:
+                        digests[f"{op.pattern}:{op.channel}"] = seen[0]
+                        d["before"] = f"{seen[1]} nota"
         return Plan(id=new_id("plan"), run_id=run_id, base_revision=project["active_revision"], risk=risk,
-                    proposal=proposal, diff=diff, needs_approval=ops.needs_approval(risk, mode))
+                    proposal=proposal, diff=diff, note_digests=digests, needs_approval=ops.needs_approval(risk, mode))
+
+    def _notes(self, snap: Snapshot, op) -> tuple[str, int] | None:
+        """Projede var olan ama snapshot'ın göstermediği notalar."""
+        if op.type != "write_notes" or not any(p.index == op.pattern and p.notes is None for p in snap.patterns):
+            return None
+        try:
+            return self.daw.note_digest(op.pattern, op.channel)
+        except DawError as e:
+            raise Unavailable(f"Hedef notalar okunamadı. {e}") from e
 
     def _checkpoint(self, pid: str, revision: dict) -> dict:
-        """Dönülecek revizyonun dosya kopyası; bir kez alınır."""
-        if revision["flp_artifact_id"]:
-            self.store.artifact_path(revision["flp_artifact_id"])  # yerinde ve bozulmamış mı
-            return revision
-        folder = self.store.artifact_folder(pid) / revision["id"]
-        folder.mkdir(exist_ok=True)
+        """Revizyonun taze dosya kopyası. Eskisi kullanılmaz: snapshot'ta görünmeyen değişiklik olabilir."""
+        folder = self.store.artifact_folder(pid) / revision["id"] / new_id("kopya")
+        folder.mkdir(parents=True)
+        want = self.store.snapshot(revision["id"])
         path = self.daw.checkpoint(folder)
         if not path.is_file() or path.stat().st_size == 0:
             raise DawError("Kontrol noktası dosyası oluşmadı.")
+        live = self.daw.snapshot()
+        if live.path != want.path or snapshot_hash(live) != revision["snapshot_hash"]:
+            shutil.rmtree(folder)
+            raise DawError("Kopya alınırken proje değişti ya da başka bir proje açıldı.")
         art = self.store.add_artifact(pid, revision["id"], "checkpoint", path)
         self.store.set_checkpoint(revision["id"], art["id"])
         return self.store.revision(revision["id"])
@@ -108,6 +128,14 @@ class Gateway:
             except (AuralithError, DawError, OSError) as e:
                 raise Unavailable(f"Kontrol noktası alınamadı, işlem yapılmadı. {e}") from e
             emit("checkpoint.created", revision=base["number"], message="Kontrol noktası alındı.")
+            checked = set()
+            for op in plan.proposal.operations:
+                key = f"{getattr(op, 'pattern', None)}:{getattr(op, 'channel', None)}"
+                seen = None if key in checked else self._notes(state, op)
+                if seen:
+                    checked.add(key)
+                    if plan.note_digests.get(key) != seen[0]:
+                        raise StaleRevision("Hedef notalar bu plandan sonra değişti; plan uygulanmadı.")
 
             done = 0
             for n, op in enumerate(plan.proposal.operations):
@@ -147,7 +175,7 @@ class Gateway:
                              message="Çalışma sırasında elle değişiklik yapıldı; yazma durdu.")
                         return Outcome("needs_human", rev, done, "Çalışma sırasında projeyi elle değiştirdin. "
                                        "Değişikliğin korunuyor; kalan işlemler yapılmadı.", foreign[:5])
-                    return self._roll_back(project_id, base, error, emit)
+                    return self._roll_back(project_id, base, actual, error, emit)
                 state, done = actual, done + 1
                 self.store.journal_end(key, "applied", d["after"])
                 emit("operation.applied", position=n, **d)
@@ -166,10 +194,10 @@ class Gateway:
                                f"Durduruldu. {done}/{len(plan.proposal.operations)} işlem uygulanmıştı ve duruyor.")
             return Outcome("applied", rev, done, f"{done} işlem uygulandı ve doğrulandı.")
 
-    def _roll_back(self, pid: str, base: dict, why: str, emit) -> Outcome:
+    def _roll_back(self, pid: str, base: dict, seen: Snapshot, why: str, emit) -> Outcome:
         path = self.store.artifact_path(base["flp_artifact_id"])
         try:
-            self.daw.restore(path)
+            self.daw.restore(path, seen)
             wrong = ops.mismatches(self.store.snapshot(base["id"]), self.daw.snapshot())
             if wrong:
                 raise DawError("; ".join(wrong[:3]))

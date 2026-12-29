@@ -482,8 +482,7 @@ async function refreshRunAndStatus(runId) {
     if (freshRun) {
       const prevStatus = runItems.get(runId)?.run.status;
       const item = upsertRun(freshRun);
-      if (freshRun.status === "done" && state.project?.active_revision_id) {
-        item.resultRevisionId = state.project.active_revision_id;
+      if (freshRun.status === "done" && freshRun.result_revision_id) {
         if (prevStatus && prevStatus !== "done" && !item.feedback.submitted) {
           item.feedback.open = true;
         }

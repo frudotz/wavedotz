@@ -30,8 +30,13 @@ class DawAdapter(Protocol):
     def checkpoint(self, target: Path) -> Path:
         """Geri dönülebilir kopyayı `target` klasörüne yazar, dosya yolunu döndürür."""
 
-    def restore(self, checkpoint: Path) -> None:
-        """Kopyadaki duruma döner. Açık projeyi değiştiremiyorsa DawError."""
+    def restore(self, checkpoint: Path, expected: Snapshot | None = None) -> None:
+        """Kopyadaki duruma döner. Açık projeyi değiştiremiyorsa DawError.
+
+        `expected` verilirse canlı durum hâlâ o değilse (kullanıcı araya girdiyse) hiçbir şey yazmaz."""
+
+    def note_digest(self, pattern: int, channel: int) -> tuple[str, int] | None:
+        """Snapshot'ın göstermediği notaların özeti ve sayısı; snapshot notaları içeriyorsa None."""
 
     def render(self, target: Path, timeout: float) -> Path:
         """Tam mix WAV yazar."""

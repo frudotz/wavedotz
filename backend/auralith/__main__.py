@@ -72,10 +72,10 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
     logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(message)s")
     try:
         services, token = Services(home), secrets.token_urlsafe(32)
-    except (sqlite3.DatabaseError, ValueError) as e:
+    except (sqlite3.DatabaseError, ValueError, RuntimeError) as e:
         logging.exception("açılış")
         held.close()
-        print(f"Kayıtlar ya da ayarlar okunamadı: {e}\nSon yedeği yüklemek için: auralith --restore <yedek.zip>\n"
+        print(f"Auralith açılamadı: {e}\nKayıtlar bozulduysa son yedeği yükle: auralith --restore <yedek.zip>\n"
               f"Yedekler: {home / 'backups'}", file=sys.stderr)
         return 1
     app = create_app(services, token)
@@ -148,7 +148,8 @@ def restore(home: Path, archive: Path) -> int:
         print("Önce çalışan Auralith'i kapat.", file=sys.stderr)
         return 1
     try:
-        print(f"Yedek geri yüklendi. Önceki veriler burada: {maintenance.restore(home, archive)}")
+        print(f"Yedek geri yüklendi. Önceki veriler burada: {maintenance.restore(home, archive)}\n"
+              f"Notların klasörü: {home / maintenance.VAULT}")
         return 0
     except (AuralithError, OSError) as e:
         print(f"Geri yüklenemedi: {e}", file=sys.stderr)

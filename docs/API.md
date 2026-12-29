@@ -27,7 +27,7 @@
 | POST /v1/artifacts/{id}/master | `DeliveryProfile` | Yeni master dosyası: `Artifact`; sonuç `analysis.metrics.delivery` |
 | POST /v1/import/scan | `{roots:[yol]}` | İzinli klasörlerde FLP/WAV/MIDI envanteri |
 | POST /v1/import/card | `CardIn` (`services.py`): `{path, genre:[], status:"draft"\|"approved", rights:"unknown"\|"user_authorized", bpm, key, brief, comment, decisions, counterexamples}` | `{note, conflict}`; izinli klasördeki FLP/WAV/MIDI için referans notu |
-| POST /v1/projects/{id}/delete | `{confirm}` | `confirm:false` yalnız etkiyi döner, `true` siler: `{deleted, revisions, runs, files, bytes, feedback, preferences_affected}`. Kullanıcının .flp dosyasına dokunmaz |
+| POST /v1/projects/{id}/delete | `{confirm}` | `confirm:false` yalnız etkiyi döner, `true` siler: `{deleted, revisions, runs, files, bytes, feedback, preferences_affected, notes_kept}`; `notes_kept`: elle düzenlendiği için bırakılan notlar. Kullanıcının .flp dosyasına dokunmaz |
 | POST /v1/backup | `{}` | `{path}`; veritabanı, ayar ve notlar (.zip). Geri yükleme: `auralith --restore <zip>` |
 | GET /v1/artifacts?project_id= | | `[Artifact]` |
 | GET /v1/artifacts/{id}/audio | | WAV. `<audio>` başlık gönderemediği için panel fetch + blob URL kullanır |
@@ -48,7 +48,8 @@
 Project  = {id, title, active_revision, active_revision_id, status}
 Revision = {id, project_id, number, parent_id, reason, created_at, snapshot_hash, restorable}
 Run      = {id, project_id, prompt, mode, status, base_revision, summary, error, plan:Plan|null, start_at, end_at,
-            budget:{max_calls,max_revisions,max_seconds}, calls_used}
+            budget:{max_calls,max_revisions,max_seconds}, calls_used,
+            result_revision_id|null}
 Plan     = {id, run_id, base_revision, risk, needs_approval, proposal:Proposal, diff:[{op, target, before, after}]}
 Artifact = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
 ```

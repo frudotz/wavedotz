@@ -72,9 +72,14 @@ class FakeDaw:
         shutil.move(tmp, f)
         return f
 
-    def restore(self, checkpoint: Path) -> None:
+    def note_digest(self, pattern: int, channel: int) -> None:
+        return None
+
+    def restore(self, checkpoint: Path, expected: Snapshot | None = None) -> None:
         self._need()
         with self._lock:
+            if expected and ops.mismatches(expected, self.state):
+                raise DawError("Proje bu sırada elle değiştirildi; geri alma yapılmadı.")
             self.state = Snapshot.model_validate_json(checkpoint.read_text(encoding="utf-8"))
 
     def render(self, target: Path, timeout: float) -> Path:

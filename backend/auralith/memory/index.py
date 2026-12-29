@@ -72,6 +72,8 @@ class Index:
                                     continue
                                 if pref["version"] != version or pref["status"] != status:
                                     continue
+                        if status == "confirmed" and not (path.startswith("07-Preferences/") and pref):
+                            status = "note"  # onay yalnız veritabanındaki tercihten gelir
                         title = str(meta.get("title", (root / name).stem))
                         values = (path, str(meta.get("id", path)), str(kind), status,
                                   version, json.dumps(genres), sha, now())
