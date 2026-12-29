@@ -1,0 +1,287 @@
+"""Run akışı: oku, yönlendir, öner, doğrula, onay, uygula, ölç, gerekirse revize et."""
+from __future__ import annotations
+
+import logging
+import shutil
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from ..audio import analysis, render_qa
+from ..core.config import Config
+from ..core.contracts import MemoryHit, Mode, Plan, Risk, Role, RunRequest, RunStatus, Scope, new_id
+from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision
+from ..daw.gateway import Gateway
+from ..providers.base import Provider, ProviderBusy, ProviderCancelled, ProviderError
+from ..storage.store import Store
+from . import prompts, routing
+
+log = logging.getLogger("auralith")
+S = RunStatus
+ACTIVE = {S.QUEUED, S.RUNNING, S.AWAITING_APPROVAL}
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+class Engine:
+    def __init__(self, store: Store, gateway: Gateway, providers: dict[str, Provider],
+                 config: Callable[[], Config], memory: Callable[[str], list[MemoryHit]] = lambda q: []):
+        self.store, self.gateway, self.providers = store, gateway, providers
+        self.config, self.memory = config, memory
+        self.cancels: dict[str, threading.Event] = {}
+        self.retry_wait = 2.0
+
+    # --- dışarıdan çağrılanlar -------------------------------------------
+    def start(self, req: RunRequest) -> dict:
+        cfg = self.config()
+        if req.provider and req.provider not in self.providers:
+            raise Invalid("Bilinmeyen sağlayıcı.")
+        if req.mode == Mode.AUTONOMOUS and not self.gateway.autonomous_allowed():
+            raise Forbidden("Otonom mod kapalı: bu FL bağlantısında render ya da geri dönüş doğrulanmadı.")
+        project, manual = self.gateway.sync()
+        if req.project_id and req.project_id != project["id"]:
+            raise Conflict("FL Studio'da başka bir proje açık.")
+        run = self.store.add_run(project["id"], project["active_revision"], req, req.budget or cfg.execution.budget)
+        self.store.emit(run["id"], "run.started", revision=project["active_revision"], mode=req.mode)
+        if manual:
+            self.store.emit(run["id"], "manual_change.detected", revision=project["active_revision"],
+                            message="Son çalışmadan sonra projede elle değişiklik yapılmış.")
+        self._spawn(run["id"], self._think)
+        return run
+
+    def approve(self, run_id: str, plan_id: str, revision: int, decision: str) -> dict:
+        run = self.store.run(run_id)
+        plan = Plan.model_validate(run["plan"]) if run["plan"] else None
+        if run["status"] != S.AWAITING_APPROVAL or not plan or plan.id != plan_id:
+            raise Conflict("Bu plan artık onay beklemiyor.")
+        if revision != plan.base_revision:
+            raise StaleRevision("Onay farklı bir proje sürümü için verilmiş.")
+        approved = decision == "approve"
+        with self.store.db.tx():
+            if not self.store.move_run(run_id, {S.AWAITING_APPROVAL}, S.RUNNING if approved else S.CANCELLED):
+                raise Conflict("Bu plan artık onay beklemiyor.")
+            self.store.emit(run_id, "approval.resolved", decision=decision)
+            if not approved:
+                self.store.emit(run_id, "run.cancelled", message="Plan reddedildi; projede değişiklik yapılmadı.")
+        if approved:
+            self._spawn(run_id, lambda r: self._apply(r, plan, approved=True))
+        return self.store.run(run_id)
+
+    def cancel(self, run_id: str) -> dict:
+        self.store.run(run_id)
+        with self.store.db.tx():
+            waiting = self.store.move_run(run_id, {S.AWAITING_APPROVAL}, S.CANCELLED)
+            if waiting:
+                self.store.emit(run_id, "run.cancelled", message="Durduruldu; projede değişiklik yapılmadı.")
+        running = self.cancels.get(run_id)
+        if running and not waiting:
+            running.set()
+        return self.store.run(run_id)
+
+    def close(self) -> None:
+        for c in list(self.cancels.values()):
+            c.set()
+
+    # --- iş parçacığı ------------------------------------------------------
+    def _spawn(self, run_id: str, work: Callable[[dict], None]) -> None:
+        event = self.cancels[run_id] = threading.Event()
+
+        def body():
+            try:
+                work(self.store.run(run_id))
+            except ProviderCancelled:
+                self._finish(run_id, S.CANCELLED, "Durduruldu; projede yeni değişiklik yapılmadı.")
+            except BudgetExceeded as e:
+                self.store.emit(run_id, "budget.limit", message=str(e))
+                self._finish(run_id, S.AWAITING_HUMAN, str(e))
+            except (AuralithError, ProviderError) as e:
+                self._finish(run_id, S.FAILED, str(e))
+            except Exception:
+                log.exception("run %s", run_id)
+                self._finish(run_id, S.FAILED, "Beklenmeyen hata. Ayrıntı günlükte.")
+            finally:
+                if self.cancels.get(run_id) is event:  # onay hızlı geldiyse yenisi kaydedilmiştir
+                    del self.cancels[run_id]
+        threading.Thread(target=body, name=run_id, daemon=True).start()
+
+    def _finish(self, run_id: str, status: RunStatus, message: str) -> None:
+        failed = status == S.FAILED
+        text = {"error": message} if failed else {"summary": message}
+        with self.store.db.tx():  # bitiş durumu ve son olay birlikte görünür
+            if self.store.move_run(run_id, ACTIVE, status, **text):
+                kind = {S.FAILED: "run.failed", S.CANCELLED: "run.cancelled"}.get(status, "run.completed")
+                self.store.emit(run_id, kind, message=message, status=status)
+
+    # --- düşünme -----------------------------------------------------------
+    def _complete(self, run: dict, role, reason: str, prompt: str, memory_ids: list[str], deadline: float) -> str:
+        cfg, cancel = self.config(), self.cancels[run["id"]]
+        last: ProviderError | None = None
+        for ref in routing.models_for(cfg, role, run["provider"]):
+            provider = self.providers.get(ref.provider)
+            if not provider:
+                last = ProviderError(f"{ref.provider} sağlayıcısı tanımlı değil.")
+                continue
+            for attempt in range(2):
+                used = self.store.run(run["id"])["calls_used"]
+                left = deadline - time.monotonic()
+                if used >= run["budget"]["max_calls"]:
+                    raise BudgetExceeded(f"Model çağrısı sınırı doldu ({used}). Son durum kayıtlı.")
+                if left <= 0:
+                    raise BudgetExceeded("Süre sınırı doldu. Son durum kayıtlı.")
+                tid = self.store.start_task(run["id"], role, ref.provider, ref.model or "varsayılan",
+                                            prompts.VERSION, reason, memory_ids)
+                self.store.emit(run["id"], "task.started", task_id=tid, role=role, provider=ref.provider,
+                                model=ref.model, reason=reason)
+                t0, done, error = time.monotonic(), None, ""
+                try:
+                    done = provider.complete(prompt, ref.model, min(left, cfg.execution.model_timeout_seconds), cancel)
+                    return done.text
+                except ProviderError as e:
+                    last, error = e, str(e)
+                    if isinstance(e, ProviderCancelled):
+                        raise
+                finally:
+                    self.store.add_usage(run["id"], tid, ref.provider, ref.model or "varsayılan",
+                                         done and done.input_tokens, done and done.output_tokens,
+                                         time.monotonic() - t0)
+                    self.store.end_task(tid, "completed" if done else "failed", error)
+                    self.store.emit(run["id"], "task.completed", task_id=tid, role=role, provider=ref.provider,
+                                    ok=bool(done), **({"message": error} if error else {}))
+                if not isinstance(last, ProviderBusy):
+                    break
+                if attempt == 0 and cancel.wait(self.retry_wait):
+                    raise ProviderCancelled("Durduruldu.")
+        raise last or ProviderError("Kullanılabilir model yok.")
+
+    def _history(self, run: dict) -> list[dict]:
+        rows = [r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]][:4]
+        return [{"istek": r["prompt"][:500], "öneri": r["plan"]["proposal"]["summary"][:400] if r["plan"] else "",
+                 "sonuç": (r["summary"] or r["error"])[:400]} for r in reversed(rows)]
+
+    def _think(self, run: dict, feedback: str = "", metrics: dict | None = None) -> None:
+        rid, budget = run["id"], run["budget"]
+        if not self.store.move_run(rid, {S.QUEUED, S.RUNNING}, S.RUNNING):
+            return
+        deadline = time.monotonic() + budget["max_seconds"]
+        req = RunRequest(prompt=run["prompt"], mode=run["mode"], scope=Scope(**run["scope"]))
+        role, reason = routing.route(req.prompt)
+        hits = self.memory(req.prompt)
+        if metrics is None:
+            metrics = self._last_metrics(run["project_id"])
+        reviewed = False
+        for left in range(budget["max_revisions"], -1, -1):
+            project = self.store.project(run["project_id"])
+            snap = self.store.snapshot(project["active_revision_id"])
+            text = self._complete(run, role, reason, prompts.build(
+                role, req, snap, self.gateway.capabilities(), hits, metrics, self._history(run), feedback),
+                [h.note_id for h in hits], deadline)
+            try:
+                plan = self.gateway.plan(rid, project, prompts.parse(text), req.scope, req.mode)
+            except (ValueError, Invalid, Forbidden) as e:
+                feedback = str(e)
+                continue
+            if self.config().execution.critic_review and plan.risk >= Risk.R2 and not reviewed:
+                reviewed = True
+                fixes, notes = self._criticize(run, req, snap, plan, metrics, deadline)
+                if fixes and left:
+                    feedback = "Bağımsız eleştirmen şunları istedi: " + "; ".join(fixes)
+                    continue
+                more = [f"İkinci görüş: {x}" for x in fixes + notes]
+                plan.proposal.uncertainties = (plan.proposal.uncertainties + more)[:50]
+            break
+        else:
+            raise BudgetExceeded(f"Model geçerli bir plan üretemedi: {feedback}")
+        if self.cancels[rid].is_set():
+            raise ProviderCancelled("Durduruldu.")
+        if not plan.proposal.operations:
+            return self._finish(rid, S.DONE, plan.proposal.summary)
+        wait = plan.needs_approval and req.mode != Mode.READ_ONLY
+        self.store.emit(rid, "plan.ready", revision=plan.base_revision, plan_id=plan.id, risk=plan.risk,
+                        message=plan.proposal.summary)
+        if req.mode == Mode.READ_ONLY:
+            self.store.move_run(rid, {S.RUNNING}, S.RUNNING, plan=plan)
+            return self._finish(rid, S.DONE, "Salt okunur mod: öneri uygulanmadı.")
+        with self.store.db.tx():
+            self.store.move_run(rid, {S.RUNNING}, S.AWAITING_APPROVAL if wait else S.RUNNING, plan=plan,
+                                base_revision=plan.base_revision)
+            if wait:
+                self.store.emit(rid, "approval.requested", plan_id=plan.id, risk=plan.risk)
+        if not wait:
+            self._apply(self.store.run(rid), plan, approved=False)
+
+    def _criticize(self, run, req, snap, plan, metrics, deadline) -> tuple[list[str], list[str]]:
+        """İkinci görüş yardımcıdır: alınamazsa plan yine kullanıcıya gider, eksik açıkça yazılır."""
+        try:
+            return prompts.parse_critic(self._complete(
+                run, Role.CRITIC, "Orta ya da yüksek riskli plan", prompts.build_critic(req, snap, plan, metrics),
+                [], deadline))
+        except ProviderCancelled:
+            raise
+        except (ProviderError, ValueError, BudgetExceeded) as e:
+            return [], [f"alınamadı ({e})"]
+
+    # --- uygulama ----------------------------------------------------------
+    def _apply(self, run: dict, plan: Plan, approved: bool) -> None:
+        rid, mode, cancel = run["id"], Mode(run["mode"]), self.cancels[run["id"]]
+        out = self.gateway.execute(plan, run["project_id"], Scope(**run["scope"]), mode, approved=approved,
+                                   cancelled=cancel.is_set, emit=lambda t, **k: self.store.emit(rid, t, **k))
+        if out.status != "applied":
+            status = {"cancelled": S.CANCELLED, "restored": S.FAILED}.get(out.status, S.AWAITING_HUMAN)
+            return self._finish(rid, status, out.message)
+        summary = out.message
+        if mode != Mode.AUTONOMOUS:
+            return self._finish(rid, S.DONE, summary)
+        artifact = self.render(out.revision["id"], run_id=rid)
+        errors = [p["message"] for p in artifact["analysis"]["metrics"].get("problems", [])
+                  if p["severity"] == "error"]
+        rounds = sum(e.type == "plan.ready" for e in self.store.events(rid))
+        if cancel.is_set():
+            return self._finish(rid, S.CANCELLED, f"Durduruldu. {out.message}")
+        if errors and rounds <= run["budget"]["max_revisions"]:
+            return self._think(self.store.run(rid), "Render ölçümü: " + "; ".join(errors),
+                               artifact["analysis"]["metrics"])
+        if errors:
+            return self._finish(rid, S.AWAITING_HUMAN, f"{summary}\n\nÖlçümde kalan sorun: {'; '.join(errors)}")
+        self._finish(rid, S.DONE, summary + "\n\nRender ölçüldü; teknik hata yok. Son dinleme ve onay sende.")
+
+    # --- ses ---------------------------------------------------------------
+    def _last_metrics(self, project_id: str) -> dict | None:
+        """Yalnız şu anki revizyona ait ölçüm; eskisi yanıltır."""
+        rev = self.store.project(project_id)["active_revision_id"]
+        for a in self.store.artifacts(project_id):
+            if a["kind"] == "render" and a["revision_id"] == rev and a["analysis"]:
+                return a["analysis"]["metrics"]
+        return None
+
+    def render(self, revision_id: str, run_id: str | None = None) -> dict:
+        project, path = self.gateway.render(revision_id)
+        return self.register(project["id"], revision_id, path, run_id)
+
+    def attach(self, revision_id: str, source: Path) -> dict:
+        """Kullanıcının FL'den dışa aktardığı WAV'ı arşive kopyalar; kaynağa dokunmaz."""
+        if source.suffix.lower() != ".wav" or not source.is_file():
+            raise Invalid("Bir WAV dosyası seç.")
+        pid = self.store.revision(revision_id)["project_id"]
+        folder = self.store.artifact_folder(pid) / revision_id
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{new_id('mix')}.wav"
+        shutil.copyfile(source, path)
+        return self.register(pid, revision_id, path)
+
+    def register(self, project_id: str, revision_id: str, path: Path, run_id: str | None = None) -> dict:
+        qa = render_qa.check_render(path)
+        if not qa["ok"]:
+            path.rename(path.with_suffix(".partial"))
+            raise Invalid("Render tamamlanmış sayılmadı: "
+                          + "; ".join(c["detail"] for c in qa["checks"] if not c["ok"]))
+        art = self.store.add_artifact(project_id, revision_id, "render", path)
+        metrics = analysis.analyze(path)
+        metrics["problems"] = analysis.problems(metrics)
+        self.store.add_analysis(art["id"], analysis.ALGORITHM_VERSION, metrics)
+        if run_id:
+            self.store.emit(run_id, "render.ready", artifact_id=art["id"], message="Render alındı.")
+            self.store.emit(run_id, "analysis.ready", artifact_id=art["id"], message="Ses ölçüldü.")
+        return self.store.artifact(art["id"])

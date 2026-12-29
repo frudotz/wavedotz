@@ -1,0 +1,219 @@
+"""DAW'a yazan tek yer: kilit, bayat plan reddi, kontrol noktası, geri okuma, geri dönüş."""
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..core.contracts import Mode, Plan, Proposal, Scope, Snapshot, Support, new_id
+from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision, Unavailable
+from ..storage.store import Store, snapshot_hash
+from . import ops
+from .base import DawAdapter, DawDisconnected, DawError
+
+
+@dataclass
+class Outcome:
+    status: str  # applied | cancelled | restored | needs_human
+    revision: dict | None = None
+    applied: int = 0
+    message: str = ""
+    details: list[str] = field(default_factory=list)
+
+
+class Gateway:
+    def __init__(self, store: Store, daw: DawAdapter):
+        self.store, self.daw = store, daw
+        self.lock = threading.RLock()
+        self.last_project: str | None = None
+
+    def capabilities(self):
+        return self.daw.capabilities()
+
+    def autonomous_allowed(self) -> bool:
+        caps = self.capabilities()
+        return all(caps[c].support == Support.SUPPORTED for c in ("checkpoint", "restore", "render"))
+
+    def _read(self) -> Snapshot:
+        try:
+            return self.daw.snapshot()
+        except DawDisconnected as e:
+            raise Unavailable(f"FL Studio bağlantısı yok. {e}") from e
+        except DawError as e:
+            raise Unavailable(f"Proje okunamadı. {e}") from e
+
+    def sync(self) -> tuple[dict, bool]:
+        """Açık projeyi okur. İkinci değer: önceki revizyondan sonra elle değişiklik var mı."""
+        with self.lock:
+            snap = self._read()
+            pid = self.store.project_for(f"{self.daw.name}:{snap.path or 'kaydedilmemis:' + snap.title}", snap.title)
+            self.last_project = pid
+            p = self.store.project(pid)
+            if p["active_revision_id"] and \
+                    self.store.revision(p["active_revision_id"])["snapshot_hash"] == snapshot_hash(snap):
+                return p, False
+            manual = p["active_revision_id"] is not None
+            self.store.add_revision(pid, snap, "FL Studio'da elle değişiklik" if manual else "İlk okuma")
+            return self.store.project(pid), manual
+
+    def plan(self, run_id: str, project: dict, proposal: Proposal, scope: Scope, mode: Mode) -> Plan:
+        snap = self.store.snapshot(project["active_revision_id"])
+        risk, diff, _ = ops.review(snap, proposal, scope, self.capabilities())
+        return Plan(id=new_id("plan"), run_id=run_id, base_revision=project["active_revision"], risk=risk,
+                    proposal=proposal, diff=diff, needs_approval=ops.needs_approval(risk, mode))
+
+    def _checkpoint(self, pid: str, revision: dict) -> dict:
+        """Dönülecek revizyonun dosya kopyası; bir kez alınır."""
+        if revision["flp_artifact_id"]:
+            self.store.artifact_path(revision["flp_artifact_id"])  # yerinde ve bozulmamış mı
+            return revision
+        folder = self.store.artifact_folder(pid) / revision["id"]
+        folder.mkdir(exist_ok=True)
+        path = self.daw.checkpoint(folder)
+        if not path.is_file() or path.stat().st_size == 0:
+            raise DawError("Kontrol noktası dosyası oluşmadı.")
+        art = self.store.add_artifact(pid, revision["id"], "checkpoint", path)
+        self.store.set_checkpoint(revision["id"], art["id"])
+        return self.store.revision(revision["id"])
+
+    def execute(self, plan: Plan, project_id: str, scope: Scope, mode: Mode, *, approved: bool,
+                cancelled: Callable[[], bool] = lambda: False,
+                emit: Callable[..., object] = lambda *a, **k: None) -> Outcome:
+        if mode == Mode.READ_ONLY:
+            raise Forbidden("Salt okunur modda değişiklik yapılamaz.")
+        if mode == Mode.AUTONOMOUS and not self.autonomous_allowed():
+            raise Forbidden("Render ya da geri dönüş doğrulanmadan otonom mod kapalı.")
+        with self.lock:
+            project, manual = self.sync()
+            if project["id"] != project_id:
+                raise StaleRevision("FL Studio'da başka bir proje açık; plan uygulanmadı.")
+            if manual:
+                emit("manual_change.detected", revision=project["active_revision"],
+                     message="Projede elle değişiklik görüldü.")
+            if project["active_revision"] != plan.base_revision:
+                raise StaleRevision("Proje bu plandan sonra değişti; plan uygulanmadı.")
+            base = self.store.revision(project["active_revision_id"])
+            state = self.store.snapshot(base["id"])
+            # Plan saklanmış veriden geliyor: risk ve kapsam yazmadan hemen önce yeniden hesaplanır.
+            risk, _, _ = ops.review(state, plan.proposal, scope, self.capabilities())
+            if ops.needs_approval(risk, mode) and not approved:
+                raise Forbidden("Bu değişiklik onay bekliyor.")
+            if self.store.operation(f"{plan.id}:0"):
+                raise Conflict("Bu plan daha önce çalıştırıldı.")
+            if cancelled():
+                return Outcome("cancelled", message="Hiçbir işlem uygulanmadı.")
+            try:
+                base = self._checkpoint(project_id, base)
+            except (AuralithError, DawError, OSError) as e:
+                raise Unavailable(f"Kontrol noktası alınamadı, işlem yapılmadı. {e}") from e
+            emit("checkpoint.created", revision=base["number"], message="Kontrol noktası alındı.")
+
+            done = 0
+            for n, op in enumerate(plan.proposal.operations):
+                if cancelled():
+                    break
+                key = f"{plan.id}:{n}"
+                expected, d = ops.simulate(state, op)
+                self.store.journal(key, plan, n, d["before"])
+                error, actual = "", None
+                try:
+                    try:
+                        self.daw.apply(op)
+                    except DawDisconnected:
+                        raise
+                    except Exception as e:  # adaptör hatası projeyi yarım bırakmasın
+                        error = str(e) or type(e).__name__
+                    actual = self.daw.snapshot()
+                except DawError as e:
+                    # Durum bilinmiyor; bağlantı yokken geri dönüş denenmez.
+                    self.store.journal_end(key, "unknown", error=str(e))
+                    emit("operation.failed", op=op.type, target=d["target"], message=str(e))
+                    return Outcome("needs_human", base, done,
+                                   "Bağlantı koptu; yazma durdu. Son işlemin sonucu bilinmiyor.", [str(e)])
+                if actual.path != state.path:
+                    self.store.journal_end(key, "unknown", error="proje değişti")
+                    return Outcome("needs_human", base, done, "Çalışma sırasında başka bir proje açıldı ya da proje "
+                                   "farklı kaydedildi; yazma durdu. Son işlemin sonucu bilinmiyor.")
+                wrong = ops.mismatches(expected, actual)
+                if error or wrong:
+                    error = error or "Geri okuma beklenen sonucu vermedi: " + "; ".join(wrong[:3])
+                    self.store.journal_end(key, "failed", error=error)
+                    emit("operation.failed", op=op.type, target=d["target"], message=error)
+                    foreign = ops.foreign_changes(state, expected, actual)
+                    if foreign:  # geri dönmek kullanıcının değişikliğini silerdi
+                        rev = self.store.add_revision(project_id, actual, "Çalışma sırasında elle değişiklik")
+                        emit("manual_change.detected", revision=rev["number"],
+                             message="Çalışma sırasında elle değişiklik yapıldı; yazma durdu.")
+                        return Outcome("needs_human", rev, done, "Çalışma sırasında projeyi elle değiştirdin. "
+                                       "Değişikliğin korunuyor; kalan işlemler yapılmadı.", foreign[:5])
+                    return self._roll_back(project_id, base, error, emit)
+                state, done = actual, done + 1
+                self.store.journal_end(key, "applied", d["after"])
+                emit("operation.applied", position=n, **d)
+            if not done:
+                return Outcome("cancelled", base, 0, "Hiçbir işlem uygulanmadı.")
+            rev = self.store.add_revision(project_id, state, plan.proposal.summary[:200])
+            try:
+                rev = self._checkpoint(project_id, rev)
+            except (AuralithError, DawError, OSError) as e:
+                emit("verify.completed", revision=rev["number"], ok=True,
+                     message=f"Değişiklik uygulandı ama yeni revizyonun kopyası alınamadı: {e}")
+            else:
+                emit("verify.completed", revision=rev["number"], ok=True, message="Sonuç geri okunarak doğrulandı.")
+            if done < len(plan.proposal.operations):
+                return Outcome("cancelled", rev, done,
+                               f"Durduruldu. {done}/{len(plan.proposal.operations)} işlem uygulanmıştı ve duruyor.")
+            return Outcome("applied", rev, done, f"{done} işlem uygulandı ve doğrulandı.")
+
+    def _roll_back(self, pid: str, base: dict, why: str, emit) -> Outcome:
+        path = self.store.artifact_path(base["flp_artifact_id"])
+        try:
+            self.daw.restore(path)
+            wrong = ops.mismatches(self.store.snapshot(base["id"]), self.daw.snapshot())
+            if wrong:
+                raise DawError("; ".join(wrong[:3]))
+        except Exception as e:
+            return Outcome("needs_human", base, 0,
+                           "İşlem başarısız oldu ve proje kendiliğinden geri alınamadı. "
+                           f"Sağlam kopya: {path}", [why, str(e)])
+        emit("restore.completed", revision=base["number"], message="Proje işlem öncesine döndü.")
+        return Outcome("restored", base, 0, "İşlem başarısız oldu; proje öncesine döndü.", [why])
+
+    def restore(self, revision_id: str) -> dict:
+        with self.lock:
+            target = self.store.revision(revision_id)
+            if not target["restorable"]:
+                raise Invalid("Bu revizyonun dosya kopyası yok.")
+            project, _ = self.sync()  # elle yapılan değişiklik kaybolmasın: önce revizyona yazılır
+            if project["id"] != target["project_id"]:
+                raise Conflict("FL Studio'da başka bir proje açık.")
+            try:
+                self._checkpoint(project["id"], self.store.revision(project["active_revision_id"]))
+                path = self.store.artifact_path(target["flp_artifact_id"])
+                self.daw.restore(path)
+                actual = self.daw.snapshot()
+            except DawError as e:
+                raise Unavailable(str(e)) from e
+            wrong = ops.mismatches(self.store.snapshot(target["id"]), actual)
+            if wrong:
+                raise Unavailable("Geri dönüş doğrulanamadı: " + "; ".join(wrong[:3]))
+            self.store.add_revision(project["id"], actual, f"Revizyon {target['number']} geri yüklendi",
+                                    target["flp_artifact_id"])
+            return self.store.project(project["id"])
+
+    def render(self, revision_id: str, timeout: float = 300) -> tuple[dict, Path]:
+        """Revizyonun açık projeyle aynı olduğunu doğrulayıp tam mix alır."""
+        with self.lock:
+            if self.capabilities()["render"].support not in (Support.SUPPORTED, Support.PARTIAL):
+                raise Unavailable("Bu FL bağlantısı render alamıyor. FL Studio'da WAV olarak dışa aktar.")
+            project, _ = self.sync()
+            if project["active_revision_id"] != revision_id:
+                raise StaleRevision("Yalnız açık olan son revizyon render edilebilir.")
+            folder = self.store.artifact_folder(project["id"]) / revision_id
+            folder.mkdir(exist_ok=True)
+            try:
+                path = self.daw.render(folder / f"{new_id('mix')}.wav", timeout)
+            except DawError as e:
+                raise Unavailable(f"Render alınamadı. {e}") from e
+            return project, path
