@@ -103,7 +103,6 @@ export function createRunState(run) {
     planStale: false,
     planResolved: null, // "approved" | "rejected" | null
     budgetLimitHit: false,
-    resultRevisionId: null,
     feedback: {
       open: false,
       busy: false,
@@ -231,7 +230,7 @@ export function applyRunEvent(item, event) {
       });
       break;
     case "run.completed":
-      item.run.status = "done";
+      item.run.status = data.status || "done";
       if (typeof data.summary === "string") item.run.summary = data.summary;
       else if (typeof data.message === "string" && !item.run.summary) item.run.summary = data.message;
       break;
@@ -417,7 +416,7 @@ function renderPlan(slot, item, handlers) {
 function renderFeedback(slot, item, context, handlers) {
   const canFeedback =
     item.run.status === "done" &&
-    Boolean(item.resultRevisionId || (context.isLatestFinished && context.activeRevisionId));
+    Boolean(item.run.result_revision_id);
 
   if (!canFeedback) {
     slot.replaceChildren();
@@ -425,7 +424,7 @@ function renderFeedback(slot, item, context, handlers) {
     return;
   }
 
-  const revisionId = item.resultRevisionId || context.activeRevisionId;
+  const revisionId = item.run.result_revision_id;
   const fb = item.feedback;
 
   if (fb.submitted) {

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -17,9 +18,10 @@ from .core.errors import Conflict, Forbidden, Invalid, Unavailable
 from .daw.base import DawAdapter
 from .daw.fake import FakeDaw
 from .daw.gateway import Gateway
+from .locking import lock
 from .memory.feedback import Feedback
 from .memory.importer import Entry, create_project_card, scan
-from .memory.index import Index
+from .memory.index import Index, normalize
 from .memory.preferences import Preferences
 from .memory.vault import Vault
 from .orchestrator.engine import Engine
@@ -50,7 +52,12 @@ class CardIn(Strict):
 def make_daw(config: cfg.Config, home: Path) -> DawAdapter:
     if config.daw.adapter == "flmcp":
         from .daw.flmcp import FlMcpDaw
-        return FlMcpDaw(config.daw.project_file)
+        held = lock(Path(tempfile.gettempdir()), "auralith-fl-yazar.lock")
+        if held is None:
+            raise RuntimeError("FL Studio'yu başka bir Auralith kullanıyor; önce onu kapat.")
+        daw = FlMcpDaw(config.daw.project_file)
+        daw.held = held
+        return daw
     return FakeDaw()
 
 
@@ -109,6 +116,9 @@ class Services:
             raise Invalid("Vault yolu tam yol olmalı.")
         cfg.save(self.home, new)
         self.config = new
+        if hasattr(self.daw, "project_file"):
+            with self.gateway.lock:
+                self.daw.project_file = new.daw.project_file
         if (new.vault_path, new.memory) != (old.vault_path, old.memory):
             self.scheduler.stop()
             self._open_vault()
@@ -131,10 +141,17 @@ class Services:
         """Onaylı tercihler her zaman, kalan yer arama sonucuyla. En çok 6 kısa not."""
         try:
             self.index.reindex()  # kullanıcı notu düzenlemiş ya da erişimi kapatmış olabilir
+            text = normalize(query)
+            shown = {r["note_id"] for r in self.db.all("SELECT note_id FROM memory_docs WHERE status='confirmed'")}
+
+            def applies(p) -> bool:  # kapsamlı tercih yalnız istek o türü ya da aşamayı anıyorsa
+                words = [normalize(w) for w in (*p.scope.genres, p.scope.stage) if w.strip()]
+                return not words or any(w in text for w in words)
             confirmed = [MemoryHit(note_id=p.id, version=p.version, kind="preference", status=p.status,
                                    snippet=(f"[{', '.join(p.scope.genres)}] " if p.scope.genres else "") + p.claim[:220],
                                    score=1, path="") for p in self.preferences.list()
-                         if p.status == PreferenceStatus.CONFIRMED][:4]
+                         if p.status == PreferenceStatus.CONFIRMED and p.explicit_confirmation
+                         and p.id in shown and applies(p)][:4]
             known = {h.note_id for h in confirmed}
             return (confirmed + [h for h in self.index.search(query) if h.note_id not in known])[:6]
         except Exception:

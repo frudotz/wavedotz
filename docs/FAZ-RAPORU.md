@@ -4,7 +4,7 @@ Tarih: 2026-12-30. Karar: **CONDITIONAL GO**. Çekirdek deneme DAW'ı ile çalı
 
 ## Ortam
 
-Windows 11, FL Studio 2026 26.1.5.5618, Python 3.13, köprü `flmcp-studio` 2.0.0. loopMIDI ve köprü betikleri bu rapor yazılırken kurulu değil.
+Windows 11, FL Studio 2026 26.1.5.5618, Python 3.13, köprü `flmcp-studio` 2.0.0. loopMIDI (`fLMCP` portu) ve köprü betikleri kurulu; FL içindeki MIDI girişi henüz seçilmedi.
 
 ## Kabiliyetler (gerçek FL)
 
@@ -35,7 +35,7 @@ Windows 11, FL Studio 2026 26.1.5.5618, Python 3.13, köprü `flmcp-studio` 2.0.
 | 8 Mastering | CONDITIONAL | Ölçülen hedefler sınanıyor. Bağımsız dinleme yapılmadı |
 | 9 Yayın | CONDITIONAL | Kurulum, açılış ve kaldırma aynı makinede temiz klasörde çalıştı. Başka bilgisayarda denenmedi |
 
-Testler: 111 geçti, 1 atlandı (gerçek FL). Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
+Testler: 138 geçti, 1 atlandı (gerçek FL). Bağımsız incelemenin 20 bulgusu düzeltildi, regresyon testleri eklendi. Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
 
 ## Açık riskler
 

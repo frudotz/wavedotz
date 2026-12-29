@@ -130,6 +130,10 @@ def review(snap: Snapshot, proposal: Proposal, scope: Scope, caps: dict[str, Cap
             raise Invalid(f"İşlem {n}: bu FL bağlantısı '{cap}' desteklemiyor.")
         check_scope(op, scope)
         risk = max(risk, classify(state, op))
+        try:  # küçük adımlara bölünmüş büyük değişiklik de büyük sayılır
+            risk = max(risk, classify(snap, op))
+        except Invalid:
+            pass  # hedef bu planda oluşturuluyor
         state, d = simulate(state, op)
         diff.append(d)
     if len(proposal.operations) > 5:

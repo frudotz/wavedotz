@@ -5,9 +5,9 @@ import os
 from pathlib import Path
 
 
-def lock(home: Path):
+def lock(home: Path, name: str = "service.lock"):
     """Kilit dosyasını açık tutar; başka süreç tutuyorsa None."""
-    f = open(home / "service.lock", "a+b")
+    f = open(home / name, "a+b")
     try:
         if os.name == "nt":
             import msvcrt

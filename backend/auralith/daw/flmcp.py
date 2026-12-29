@@ -12,6 +12,8 @@ FL'nin API sınırları yüzünden:
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import json
 import math
 import os
 import re
@@ -95,6 +97,13 @@ def find_projects(name: str) -> list[Path]:
                  if f.name.casefold() == name.casefold() and f.is_file()}.values())
 
 
+def _digest(notes: list[dict]) -> str:
+    keep = ("midi", "time_quarters", "duration_quarters", *NOTE_EXTRA)
+    rows = sorted(json.dumps([round(n[k], 4) if isinstance(n.get(k), float) else n.get(k) for k in keep])
+                  for n in notes)
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+
+
 def _clamp(v: Any, low: float, high: float, default: float) -> float:
     if not isinstance(v, int | float) or math.isnan(v):
         return default
@@ -115,13 +124,17 @@ class FlMcpDaw:
             client, piano_roll = BridgeClient(timeout=10), file_bridge.stage_and_run
         self.client, self.piano_roll = client, piano_roll
         self.project_file, self.window_name, self.find = project_file, window_name, find
-        self._undo: list[tuple[int, int, list[dict]]] = []  # son kontrol noktasından beri ezilen ham notalar
+        # son kontrol noktasından beri ezilen ham notalar ve yerlerine yazdıklarımızın özeti
+        self._undo: list[list] = []
+        self.held: Any = None  # tek yazar kilidi (services.make_daw)
         self._open: str | None = None  # son okunan projenin dosya adı
         self._base: Path | None = None  # _undo'nun geçerli olduğu kopya
         self._lock = threading.RLock()
 
     def close(self) -> None:
         self.client.close()
+        if self.held:
+            self.held.close()
 
     def connected(self) -> bool:
         try:
@@ -225,17 +238,33 @@ class FlMcpDaw:
         self._replace(pattern, channel, [{"midi": n.pitch, "time_quarters": n.start_beat, "velocity": n.velocity,
                                           "duration_quarters": n.length_beat} for n in notes])
 
+    def _export(self, pattern: int, channel: int) -> list[dict]:
+        return self._roll(pattern, channel, [{"action": "export_only"}])
+
+    def note_digest(self, pattern: int, channel: int) -> tuple[str, int]:
+        with self._lock:
+            self._same_project()
+            selected = self._call("project.metadata").get("selected_pattern")
+            try:
+                notes = self._export(pattern, channel)
+            finally:
+                if selected:
+                    self._call("patterns.select", index=selected)
+            return _digest(notes), len(notes)
+
     def _replace(self, pattern: int, channel: int, notes: list[dict], remember: bool = True) -> None:
         selected = self._call("project.metadata").get("selected_pattern")
         try:
-            old = self._roll(pattern, channel, [{"action": "export_only"}])
+            old = self._export(pattern, channel)
+            entry = [pattern, channel, old, None]
             if remember:
-                self._undo.append((pattern, channel, old))
+                self._undo.append(entry)
             # import_notes betikte hata olursa eski notaları kendisi geri koyar
             self._roll(pattern, channel, [{"action": "import_notes", "clear_first": True, "notes": [
                 {**{k: n[k] for k in NOTE_EXTRA if n.get(k) is not None}, "midi": n["midi"],
                  "time": n["time_quarters"], "duration": n["duration_quarters"]} for n in notes]}])
-            actual = self._roll(pattern, channel, [{"action": "export_only"}])
+            actual = self._export(pattern, channel)
+            entry[3] = _digest(actual)
 
             def rows(ns: list[dict], keys: set[str]) -> list[dict]:
                 return [{"pitch": n["midi"], "start_beat": float(n["time_quarters"]),
@@ -275,7 +304,7 @@ class FlMcpDaw:
             self._base = out
             return out
 
-    def restore(self, checkpoint: Path) -> None:
+    def restore(self, checkpoint: Path, expected: Snapshot | None = None) -> None:
         with self._lock:
             if checkpoint != self._base:
                 # Notalar okunamadığı için eski kopyaya alan alan dönmek eksik kalırdı.
@@ -288,9 +317,14 @@ class FlMcpDaw:
             now = self.snapshot()
             if self._open != checkpoint.name:
                 raise DawError(f"FL Studio'da başka bir proje açık. Kopya: {checkpoint}")
+            changed = ops.mismatches(expected, now) if expected else []
+            if changed:
+                raise DawError("Proje bu sırada elle değiştirildi; geri alma yapılmadı: " + "; ".join(changed[:3]))
             if len(now.channels) != len(want.channels) or len(now.mixer) != len(want.mixer):
                 raise DawError(f"Kanal ya da mixer sayısı değişmiş. Kopyayı FL Studio'da aç: {checkpoint}")
-            for pattern, channel, notes in reversed(self._undo[:]):
+            for pattern, channel, notes, written in reversed(self._undo[:]):
+                if written and _digest(self._export(pattern, channel)) != written:
+                    raise DawError(f"Pattern {pattern} notaları bu sırada elle değiştirildi; geri alma yapılmadı.")
                 self._replace(pattern, channel, notes, remember=False)
                 self._undo.pop()
             if now.tempo_bpm != want.tempo_bpm:
