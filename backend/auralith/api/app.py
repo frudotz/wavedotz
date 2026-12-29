@@ -283,6 +283,20 @@ def create_app(s: Services, token: str) -> FastAPI:
         s.set_config(c)
         return s.config
 
+    @app.get("/v1/update", **v1)
+    def update_status():
+        return s.update_status()
+
+    @app.post("/v1/update/check", **v1)
+    def update_check():
+        return s.check_update()
+
+    @app.post("/v1/update/install", status_code=202, **v1)
+    def update_install(b: Confirm):
+        if not b.confirm:
+            raise Forbidden("Güncelleme açık onay ister.")
+        return s.install_update()
+
     @app.post("/v1/providers/{pid}/login", **v1)
     def login(pid: str):
         p = s.providers.get(pid)

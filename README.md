@@ -15,13 +15,17 @@ FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini y
 
 ## Kurulum
 
-Windows 11, [uv](https://docs.astral.sh/uv/) ve en az bir model aracı (Antigravity, Codex veya Claude Code) gerekir.
+Windows 11, [git](https://git-scm.com), [uv](https://docs.astral.sh/uv/) ve en az bir model aracı (Antigravity, Codex veya Claude Code) gerekir.
 
 ```powershell
+git clone https://github.com/frudotz/auralith
+cd auralith
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
 Başlat menüsünden **Auralith** ile aç. İlk açılışta deneme DAW'ı kullanılır, FL Studio'ya dokunulmaz. Gerçek bağlantı için: [FL Studio kurulumu](docs/setup/fl-studio.md). Kullanım: [kılavuz](docs/setup/kullanim.md). Kaldırma: `scripts\uninstall.ps1` (kayıtların silinmez).
+
+Yeni sürümler panelden kurulur (**Ayarlar > Sürüm**). Notların, kayıtların ve kodda yaptığın değişiklikler korunur.
 
 ## Geliştirme
 

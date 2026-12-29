@@ -18,10 +18,11 @@ from pathlib import Path
 
 import uvicorn
 
-from . import __version__
+from . import __version__, update
 from .core.config import data_dir
 from .core.config import load as cfg_load
 from .daw.base import DawError
+from .locking import lock
 
 PORT = 47822
 IDLE_EXIT = 2 * 3600
@@ -49,23 +50,6 @@ def bind(port: int) -> socket.socket:
     except OSError:
         s.bind(("127.0.0.1", 0))
     return s
-
-
-def lock(home: Path):
-    """Aynı veri klasöründe ikinci servis (ikinci DAW yazarı) açılmasın."""
-    f = open(home / "service.lock", "a+b")
-    try:
-        if os.name == "nt":
-            import msvcrt
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return None
-    return f
 
 
 def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
@@ -110,10 +94,14 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
             webbrowser.open(url(link))
         while not server.should_exit:
             time.sleep(1)
+            if services.stopping.is_set():
+                server.should_exit = True
             if idle_exit and not services.store.active_run() and time.time() - services.last_seen > IDLE_EXIT:
                 server.should_exit = True
         app.state.closing.set()  # açık olay akışları kapansın
     threading.Thread(target=watch, daemon=True).start()
+    services.restart_args = ["--port", str(port), *([] if idle_exit else ["--keep-alive"])]
+    services.watch_updates()
     print(f"Auralith {__version__} çalışıyor: {url(link)}", flush=True)
     try:
         server.run(sockets=[sock])
@@ -122,6 +110,34 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
         services.db.close()
         held.close()
     return 0
+
+
+def auto_update(home: Path, restart: list[str]) -> bool:
+    """Kullanıcı açtıysa, son denetimde bulunan sürümü açılıştan önce kurar. Başarısız sürüm yinelenmez."""
+    state = update.read_state(home)
+    tag = update.available(state)
+    if not tag or (state.get("result") or {}).get("tag") == tag or update.unsupported():
+        return False
+    try:
+        if not cfg_load(home).updates.auto_install:
+            return False
+    except ValueError:
+        return False
+    held = lock(home)
+    if held is None:  # zaten açık
+        return False
+    held.close()
+    if (home / "auralith.db").is_file():
+        from .storage import maintenance
+        from .storage.db import Database
+        from .core.config import vault_dir
+        db = Database(home / "auralith.db")
+        try:
+            maintenance.backup(db, home, vault_dir(home, cfg_load(home)))
+        finally:
+            db.close()
+    update.spawn(home, tag, restart)
+    return True
 
 
 def restore(home: Path, archive: Path) -> int:
@@ -185,6 +201,11 @@ def main() -> int:
         return bridge(a.bridge)
     if a.restore:
         return restore(data_dir(), a.restore)
+    home = data_dir()
+    if auto_update(home, ["--port", str(a.port), *(["--no-open"] if a.no_open else []),
+                          *(["--keep-alive"] if a.keep_alive else [])]):
+        print("Yeni sürüm kuruluyor; Auralith birazdan kendiliğinden açılacak.")
+        return 0
     return serve(data_dir(), a.port, not a.no_open, not a.keep_alive)
 
 

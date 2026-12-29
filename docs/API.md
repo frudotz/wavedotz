@@ -38,6 +38,9 @@
 | POST /v1/memory/preferences/{id}/review | `{decision:"confirm"\|"reject"\|"deprecate"}` | `Preference` |
 | GET /v1/config | | `Config` |
 | PUT /v1/config | `Config` | `Config` |
+| GET /v1/update | | `{current, latest, available, checked_at, unsupported, result:{ok,tag,message,at}\|null}`; `unsupported` doluysa neden kurulamadığı |
+| POST /v1/update/check | `{}` | GitHub etiketlerini şimdi sorar, aynı yanıt |
+| POST /v1/update/install | `{confirm:true}` | `{installing, backup}` (202). Servis kapanır, güncellenir, panel yeni sekmede açılır |
 | POST /v1/providers/{id}/login | `{}` | `{ok:true}`; CLI'ın kendi giriş penceresi |
 | GET /v1/usage | | `[{provider, model, calls, input_tokens, output_tokens, seconds}]` |
 
