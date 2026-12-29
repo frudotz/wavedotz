@@ -189,11 +189,12 @@ class Store:
         return self.run(r["id"]) if r else None
 
     def move_run(self, rid: str, expected: set[RunStatus], status: RunStatus, *, plan: Plan | None = None,
-                 base_revision: int | None = None, summary: str | None = None, error: str | None = None) -> bool:
+                 base_revision: int | None = None, summary: str | None = None, error: str | None = None,
+                 seconds_left: float | None = None) -> bool:
         """Durumu yalnız beklenen durumdaysa değiştirir; iki onay tıklaması yarışamaz."""
         sets, args = ["status=?"], [status]
         for col, v in (("plan", plan and plan.model_dump_json()), ("base_revision", base_revision),
-                       ("summary", summary), ("error", error)):
+                       ("summary", summary), ("error", error), ("seconds_left", seconds_left)):
             if v is not None:
                 sets.append(f"{col}=?")
                 args.append(v)

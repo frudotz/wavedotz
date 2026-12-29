@@ -197,7 +197,7 @@ def main() -> int:
     p.add_argument("--version", action="version", version=__version__)
     a = p.parse_args()
     if a.home:
-        os.environ["AURALITH_HOME"] = str(a.home)
+        os.environ["AURALITH_HOME"] = str(a.home.resolve())
     if a.bridge:
         return bridge(a.bridge)
     if a.restore:

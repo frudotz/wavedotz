@@ -67,7 +67,7 @@ class Config(Strict):
 def data_dir() -> Path:
     base = os.environ.get("AURALITH_HOME")
     if base:
-        d = Path(base)
+        d = Path(base).resolve()
     else:
         d = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "Auralith"
     d.mkdir(parents=True, exist_ok=True)

@@ -73,12 +73,12 @@ def test_hostile_or_broken_backup_changes_nothing(tmp_path):
 
 def test_upgrade_keeps_a_copy(tmp_path, monkeypatch):
     from auralith.storage import db as db_mod
-    Database(tmp_path / "a.db").close()
     folder = tmp_path / "m"
     folder.mkdir()
     (folder / "001_init.sql").write_text("SELECT 1;")
-    (folder / "002_x.sql").write_text("CREATE TABLE yeni(a);")
     monkeypatch.setattr(db_mod, "MIGRATIONS", folder)
+    Database(tmp_path / "a.db").close()
+    (folder / "002_x.sql").write_text("CREATE TABLE yeni(a);")
     Database(tmp_path / "a.db").close()
     [copy] = tmp_path.glob("a-v1-*.db")
     c = sqlite3.connect(copy)

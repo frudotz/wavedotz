@@ -20,3 +20,30 @@ def lock(home: Path, name: str = "service.lock"):
         f.close()
         return None
     return f
+
+
+FL_WRITER = "Local\\Auralith-FL-yazar"
+
+
+def fl_writer():
+    """FL Studio'ya yazma hakkı: oturumda tek süreç. Klasör ya da ortam değişkeninden bağımsızdır."""
+    if os.name != "nt":
+        return lock(Path.home(), ".auralith-fl-yazar.lock")
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW.restype, k.CreateMutexW.argtypes = wintypes.HANDLE, (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = k.CreateMutexW(None, False, FL_WRITER)
+    if not handle or ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        if handle:
+            k.CloseHandle(handle)
+        return None
+
+    class Held:
+        def close(self) -> None:
+            nonlocal handle
+            if handle:
+                k.CloseHandle(handle)
+                handle = None
+    return Held()

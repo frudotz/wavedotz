@@ -143,7 +143,7 @@ def test_stop_keeps_applied_operations_and_reports_them(gw):
 def test_no_checkpoint_no_write(gw):
     plan, project = make(gw, TEMPO)
 
-    def broken(target):
+    def broken(target, expected):
         raise DawError("disk dolu")
     gw.daw.checkpoint = broken
     with pytest.raises(Unavailable):

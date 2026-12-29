@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +37,10 @@ ENV = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_EDITOR": "tr
 
 
 class UpdateError(Exception):
+    pass
+
+
+class GitTimeout(UpdateError):
     pass
 
 
@@ -112,9 +117,12 @@ class Repo:
         self.root = root
 
     def run(self, *args: str, ok: tuple[int, ...] = (0,), **env: str) -> subprocess.CompletedProcess:
-        r = subprocess.run(["git", "-c", "core.quotepath=off", "-C", str(self.root), *args], capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=300,
-                           env={**os.environ, **ENV, **env}, **HIDDEN)
+        try:
+            r = subprocess.run(["git", "-c", "core.quotepath=off", "-C", str(self.root), *args], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=300,
+                               env={**os.environ, **ENV, **env}, **HIDDEN)
+        except subprocess.TimeoutExpired as e:
+            raise GitTimeout(f"git {args[0]} yanıt vermedi.") from e
         if r.returncode not in ok:
             raise UpdateError(f"git {args[0]}: {(r.stderr or r.stdout).strip()[:500]}")
         return r
@@ -131,23 +139,61 @@ class Repo:
         return tree
 
     def _switch(self, before: str, after: str, head: str, old_head: str) -> None:
-        """Çalışma klasörünü `before` ağacından `after` ağacına, HEAD'i `head`'e taşır."""
+        """Çalışma klasörünü `before` ağacından `after` ağacına, HEAD'i `head`'e taşır.
+
+        Hata olursa yalnız bizim değiştirdiğimiz dosyalar geri konur; bu sırada düzenlenen dosyaya dokunulmaz."""
         self.run("read-tree", before)
         self.run("update-index", "-q", "--refresh", ok=(0, 1))
         try:
             self.run("read-tree", "-m", "-u", before, after)
             self.run("update-ref", "-m", "auralith güncelleme", "HEAD", head, old_head)
-        except UpdateError:
-            self.run("read-tree", "--reset", "-u", before)
+        except UpdateError as e:
+            if isinstance(e, GitTimeout):  # durdurulan kendi komutumuzun kilidi
+                (Path(self.out("rev-parse", "--absolute-git-dir")) / "index.lock").unlink(missing_ok=True)
+            self.run("update-ref", "HEAD", old_head)
+            self._put_back(before, after)
             self.run("reset", "-q", "--mixed")
             raise
-        self.run("reset", "-q", "--mixed")
+        try:
+            self.run("reset", "-q", "--mixed")
+        except UpdateError:
+            pass  # dosyalar ve HEAD yeni sürümde; yalnız git'in dizini eski kaldı
+
+    def _put_back(self, before: str, after: str) -> None:
+        rows = self.out("diff-tree", "-r", "-z", "--no-renames", before, after).split("\0")
+        with tempfile.TemporaryDirectory() as t:
+            index = {"GIT_INDEX_FILE": str(Path(t) / "index")}
+            self.run("read-tree", before, **index)
+            for info, name in zip(rows[::2], rows[1::2]):
+                _, _, old, new, _ = info.split(" ")
+                f, none = self.root / name, set(new) == {"0"}
+                there = os.path.lexists(f)
+                ours = not there if none else there and self.out("hash-object", "--", name) == new
+                if not ours:
+                    continue
+                if set(old) == {"0"}:
+                    f.unlink()
+                else:
+                    self.run("checkout-index", "-f", "--", name, **index)
+
+    def _worktree(self) -> str:
+        """Bütün çalışma klasörünün ağacı; kullanıcının index'ine dokunmaz."""
+        with tempfile.TemporaryDirectory() as t:
+            index = {"GIT_INDEX_FILE": str(Path(t) / "index")}
+            self.run("read-tree", "HEAD", **index)
+            self.run("add", "-A", **index)
+            return self.out("write-tree", **index)
 
     def apply(self, tag: str, url: str) -> Change:
         git_dir = Path(self.out("rev-parse", "--absolute-git-dir"))
         busy = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
         if any((git_dir / n).exists() for n in busy) or self.out("ls-files", "--unmerged"):
             raise UpdateError("Depoda yarım kalmış bir git işlemi var; önce onu bitir.")
+        half = {f for f in self.out("diff", "--cached", "--name-only", "-z").split("\0") if f} \
+            & {f for f in self.out("diff", "--name-only", "-z").split("\0") if f}
+        if half:  # hazırlanan içerik çalışma klasöründe yok; güncelleme onu saklayamaz
+            raise UpdateError("Git'e hazırlanmış (staged) ama sonra yeniden değiştirilmiş dosyalar var; önce commit et: "
+                              + ", ".join(sorted(half)[:10]))
         ref = f"refs/auralith/surum/{tag}"
         self.run("fetch", "--no-tags", "--force", url, f"refs/tags/{tag}:{ref}")
         new = self.out("rev-parse", f"{ref}^{{commit}}")
@@ -155,12 +201,7 @@ class Repo:
         if f'"{tag.removeprefix("v")}"' not in text:
             raise UpdateError(f"{tag} etiketi ile içindeki sürüm numarası uyuşmuyor.")
         old = self.out("rev-parse", "HEAD")
-        with tempfile.TemporaryDirectory() as t:  # kullanıcının index'ine dokunmadan bütün çalışma klasörü
-            index = {"GIT_INDEX_FILE": str(Path(t) / "index")}
-            self.run("read-tree", "HEAD", **index)
-            self.run("add", "-A", **index)
-            tree = self.out("write-tree", **index)
-        saved = self.out("commit-tree", tree, "-p", old, "-m", "Güncelleme öncesi yerel durum")
+        saved = self.out("commit-tree", self._worktree(), "-p", old, "-m", "Güncelleme öncesi yerel durum")
         self.run("update-ref", f"refs/auralith/yedek/{time.strftime('%Y%m%d-%H%M%S')}", saved)
         merged = self._merge(saved, new)
         added = self.out("diff-tree", "-r", "-z", "--name-only", "--diff-filter=A", saved, merged).split("\0")
@@ -178,7 +219,12 @@ class Repo:
         return Change(old, head, saved, merged)
 
     def undo(self, c: Change) -> None:
-        self._switch(c.merged, c.saved, c.old_head, c.new_head)
+        """Eski sürüme döner; güncellemeden sonra yapılmış düzenlemeler eski sürümle birleştirilir."""
+        now_tree = self._worktree()
+        base = self.out("commit-tree", c.merged, "-m", "güncelleme")
+        mine = self.out("commit-tree", now_tree, "-p", base, "-m", "sonraki düzenlemeler")
+        back = self.out("commit-tree", f"{c.saved}^{{tree}}", "-p", base, "-m", "geri dönüş")
+        self._switch(now_tree, self._merge(mine, back), c.old_head, c.new_head)
 
 
 def _sync(root: Path) -> None:
@@ -197,27 +243,110 @@ def _smoke(tag: str) -> None:
         raise UpdateError(f"Yeni sürüm açılmadı: {(r.stderr or r.stdout).strip()[-400:]}")
 
 
-def install(tag: str, root: Path = ROOT, url: str = URL, sync=_sync, smoke=_smoke) -> None:
+def install(tag: str, root: Path = ROOT, url: str = URL, sync=_sync, smoke=_smoke) -> Change:
     repo = Repo(root)
     change = repo.apply(tag, url)
     try:
         sync(root)
         smoke(tag)
     except Exception as e:
-        try:
-            repo.undo(change)
-            sync(root)
-        except Exception as e2:
-            raise UpdateError(f"{e} Eski sürüme de dönülemedi: {e2} Yerel durum git'te saklı: {change.saved}") from e
-        raise UpdateError(f"{e} Eski sürüme dönüldü.") from e
+        raise UpdateError(back_out(str(e), change, root, sync)) from e
+    return change
+
+
+def back_out(why: str, change: Change, root: Path = ROOT, sync=_sync) -> str:
+    """Eski sürüme döner; kullanıcıya gösterilecek sonucu verir."""
+    try:
+        Repo(root).undo(change)
+        sync(root)
+    except Exception as e:
+        return f"{why} Eski sürüme de dönülemedi: {e} Yerel durum git'te saklı: {change.saved}"
+    return f"{why} Eski sürüme dönüldü."
 
 
 # --- yardımcı süreç ---------------------------------------------------------
 def spawn(home: Path, tag: str, restart: list[str]) -> None:
     flags = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} \
         if os.name == "nt" else {"start_new_session": True}
-    subprocess.Popen([sys.executable, "-m", "auralith.update", "--home", str(home), "--tag", tag, "--", *restart],
+    subprocess.Popen([sys.executable, "-m", "auralith.update", "--home", str(home.resolve()), "--tag", tag, "--", *restart],
                      cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+
+
+def _start(home: Path, restart: list[str]) -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-m", "auralith", "--home", str(home), *restart], cwd=home,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **HIDDEN)
+
+
+def _ready(home: Path, version: str, service: subprocess.Popen, seconds: float = 90) -> bool:
+    """Yeni servis gerçekten yanıt veriyor mu (kayıtlar açıldı, API ayakta)."""
+    opener, end = urllib.request.build_opener(urllib.request.ProxyHandler({})), time.monotonic() + seconds
+    while time.monotonic() < end and service.poll() is None:
+        try:
+            port = int(json.loads((home / "service.json").read_text(encoding="utf-8"))["port"])
+            with opener.open(f"http://127.0.0.1:{port}/v1/health", timeout=3) as r:
+                if json.load(r).get("version") == version:
+                    return True
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def _wait_lock(home: Path, seconds: float):
+    end = time.monotonic() + seconds
+    while not (held := lock(home)) and time.monotonic() < end:
+        time.sleep(0.5)
+    return held
+
+
+def _copy_db(source: Path, target: Path) -> None:
+    """Servis kapalıyken, WAL dosyalarıyla birlikte."""
+    target.mkdir(exist_ok=True)
+    for name in ("auralith.db", "auralith.db-wal", "auralith.db-shm"):
+        (target / name).unlink(missing_ok=True)
+        if (source / name).is_file():
+            shutil.copy2(source / name, target / name)
+
+
+def update_and_restart(home: Path, tag: str, restart: list[str], held, *, install=install, back_out=back_out,
+                       start=_start, ready=_ready) -> dict:
+    """Kurar, servisi açar ve yanıt verdiğini görür. Açılmazsa kodu ve veritabanını geri alıp eskisini açar."""
+    version, saved = tag.removeprefix("v"), home / "guncelleme-oncesi"
+    try:
+        if not number(tag):
+            raise UpdateError("Geçersiz sürüm.")
+        _copy_db(home, saved)
+        change = install(tag)
+    except Exception as e:
+        held.close()
+        write_state(home, result={"ok": False, "tag": tag, "at": now(), "message": str(e) or type(e).__name__})
+        start(home, restart)
+        return read_state(home)["result"]
+    held.close()
+    (home / "service.json").unlink(missing_ok=True)
+    result = {"ok": True, "message": f"{__version__} sürümünden {version} sürümüne geçildi."}
+    service, why = None, ""
+    try:
+        service = start(home, restart)
+        if not ready(home, version, service):
+            why = "Yeni sürüm açılmadı."
+    except Exception as e:
+        why = f"Yeni sürüm açılmadı: {e}"
+    if why:
+        if service and service.poll() is None:
+            service.kill()
+            service.wait(30)
+        held = _wait_lock(home, 15)
+        if held:
+            _copy_db(saved, home)
+            held.close()
+        else:
+            why += " Veritabanı geri alınamadı; önceki kopya: " + str(saved)
+        result = {"ok": False, "message": back_out(why, change)}
+    write_state(home, result={**result, "tag": tag, "at": now()})
+    if why:
+        start(home, restart)
+    return result
 
 
 def main() -> int:
@@ -226,28 +355,13 @@ def main() -> int:
     p.add_argument("--tag", required=True)
     p.add_argument("restart", nargs="*")
     a = p.parse_args()
-    held, end = None, time.monotonic() + 60
-    while not held and time.monotonic() < end:
-        held = lock(a.home)
-        if not held:
-            time.sleep(0.5)
+    a.home = a.home.resolve()
+    held = _wait_lock(a.home, 60)
     if not held:
         write_state(a.home, result={"ok": False, "tag": a.tag, "at": now(),
                                     "message": "Auralith kapanmadığı için güncellenmedi."})
         return 1
-    try:
-        if not number(a.tag):
-            raise UpdateError("Geçersiz sürüm.")
-        install(a.tag)
-        result = {"ok": True, "message": f"{__version__} sürümünden {a.tag.removeprefix('v')} sürümüne geçildi."}
-    except Exception as e:
-        result = {"ok": False, "message": str(e) or type(e).__name__}
-    finally:
-        held.close()
-    write_state(a.home, result={**result, "tag": a.tag, "at": now()})
-    subprocess.Popen([sys.executable, "-m", "auralith", "--home", str(a.home), *a.restart], cwd=a.home,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **HIDDEN)
-    return 0 if result["ok"] else 1
+    return 0 if update_and_restart(a.home, a.tag, a.restart, held)["ok"] else 1
 
 
 if __name__ == "__main__":
