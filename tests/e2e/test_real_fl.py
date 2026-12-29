@@ -1,0 +1,63 @@
+"""Gerçek FL Studio testi. Yalnız adı 'auralith-test' ile başlayan, kaydedilmiş bir deneme projesinde yazar.
+
+Çalıştırma: AURALITH_REAL_FL=1 uv run pytest tests/e2e -m real_fl -s
+"""
+import os
+
+import pytest
+
+from auralith.core.contracts import Budget, Mode, Proposal, RunRequest, Scope
+from auralith.daw import ops
+from auralith.daw.gateway import Gateway
+from auralith.storage.db import Database
+from auralith.storage.store import Store
+
+pytestmark = [pytest.mark.real_fl,
+              pytest.mark.skipif(os.environ.get("AURALITH_REAL_FL") != "1", reason="gerçek FL Studio istenmedi")]
+
+
+@pytest.fixture
+def gw(tmp_path):
+    from auralith.daw.flmcp import FlMcpDaw
+    daw = FlMcpDaw()
+    if not daw.connected():
+        pytest.fail("FL Studio köprüsüne bağlanılamadı")
+    snap = daw.snapshot()
+    if not snap.path or not snap.title.casefold().startswith("auralith-test"):
+        pytest.fail(f"Açık proje deneme projesi değil: {snap.title!r}")
+    if snap.dirty:
+        pytest.fail("Deneme projesini Ctrl+S ile kaydet")
+    store = Store(Database(tmp_path / "a.db"), tmp_path)
+    yield Gateway(store, daw)
+    store.db.close()
+    daw.close()
+
+
+def execute(gw, operations):
+    project, _ = gw.sync()
+    run = gw.store.add_run(project["id"], project["active_revision"], RunRequest(prompt="x"), Budget())
+    plan = gw.plan(run["id"], project, Proposal.model_validate({"summary": "deneme", "operations": operations}),
+                   Scope(), Mode.COLLABORATIVE)
+    return gw.execute(plan, project["id"], Scope(), Mode.COLLABORATIVE, approved=True)
+
+
+def test_write_readback_and_field_restore(gw):
+    """Tek koşu: her işlem FL'yi kirletir ve kontrol noktası kaydedilmiş proje ister."""
+    before = gw.daw.snapshot()
+    source = open(before.path, "rb").read()
+    ch, pat = before.channels[0], before.patterns[0]
+    notes = [{"pitch": 48 + i, "start_beat": i * .5, "length_beat": .25, "velocity": .5 + i * .05} for i in range(4)]
+    out = execute(gw, [
+        {"type": "set_tempo", "bpm": before.tempo_bpm + 7},
+        {"type": "set_mixer_volume", "track": 1, "volume_db": -4.5},
+        {"type": "set_mixer_pan", "track": 1, "pan": -.25},
+        {"type": "set_channel_volume", "channel": ch.index, "volume": .5},
+        {"type": "route_channel", "channel": ch.index, "mixer_track": 3},
+        {"type": "write_notes", "pattern": pat.index, "channel": ch.index, "notes": notes}])
+    base = gw.store.revision_no(gw.last_project, 1)
+    try:
+        assert out.status == "applied", out
+        assert open(before.path, "rb").read() == source, "kaynak .flp değişti"
+    finally:
+        gw.daw.restore(gw.store.artifact_path(base["flp_artifact_id"]))
+    assert not ops.mismatches(before, gw.daw.snapshot())
