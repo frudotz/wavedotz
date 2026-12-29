@@ -1,0 +1,325 @@
+"""Gerçek FL Studio adaptörü (flmcp-studio 2.0.0 köprüsü, MIT).
+
+Paketin MCP sunucusu ve araçları kullanılmaz; yalnız dosya tabanlı köprü istemcisi ve
+nota betiği tetikleyicisi çağrılır. Köprü FL içinde sabit bir işlem listesi çalıştırır.
+
+FL'nin API sınırları yüzünden:
+- Açık proje komutla kaydedilmez (kullanıcının dosyasının üzerine yazardı). Kontrol noktası,
+  proje kaydedilmişken diskteki .flp'nin kopyasıdır.
+- Geri dönüş .flp'yi yeniden açamaz; değiştirdiğimiz alanları eski değerlerine yazar ve
+  Gateway sonucu geri okuyarak doğrular.
+"""
+from __future__ import annotations
+
+import ctypes
+import math
+import os
+import re
+import shutil
+import threading
+from pathlib import Path
+from typing import Any
+
+from ..core.contracts import (CAPABILITY_NAMES, Capability, ChannelState, MixerTrackState, Note, Operation,
+                              PatternState, Snapshot, Support)
+from . import ops
+from .base import DawDisconnected, DawError
+
+OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
+NOTE_EXTRA = ("velocity", "pan", "release", "fcut", "fres", "color", "pitchofs", "slide", "porta", "muted")
+LOST = re.compile(r"unavailable|status unknown|timed out|no response", re.I)
+CAPS: dict[str, tuple[Support, str, str]] = {
+    "project.read": (PART, "Kanal, mixer ve pattern listesi okunur", "Notalar ve playlist klipleri okunmaz"),
+    "tempo.write": (OK, "Geri okunur", ""),
+    "transport": (NO, "Bu sürümde kullanılmıyor", "FL Studio'dan çal"),
+    "pianoroll.write": (PART, "Nota betiğiyle; yazılan notalar geri okunur", "FL penceresi açık olmalı"),
+    "pianoroll.read": (PART, "Yalnız yazma sırasında hedef kanal okunur", ""),
+    "pattern.write": (PART, "Yeni pattern adlandırılır; FL API'si pattern silemez", "Elle sil"),
+    "playlist.write": (NO, "FL API'si klip yerleştirmeyi açmıyor", "Pattern'i Playlist'e elle yerleştir"),
+    "channel.write": (OK, "Geri okunur", ""),
+    "mixer.write": (OK, "Geri okunur", ""),
+    "mixer.routing": (OK, "Kanal → mixer ataması geri okunur", ""),
+    "plugin.read": (PART, "Yalnız mixer efektlerinin adları", ""),
+    "plugin.write": (NO, "Birim kalibrasyonu doğrulanmadı", "Öneriyi elle uygula"),
+    "sample.load": (NO, "Doğrulanmadı", "Tarayıcıdan sürükle"),
+    "audio.capture": (NO, "Doğrulanmadı", "WAV olarak dışa aktar"),
+    "render": (NO, "FL açıkken komutla render alınamıyor", "WAV dışa aktarıp panelden ekle"),
+    "checkpoint": (PART, "Kaydedilmiş .flp'nin kopyası", "Önce Ctrl+S"),
+    "restore": (PART, "Değişen alanlar geri yazılır; .flp yeniden açılmaz", "Kopyayı FL'de elle aç"),
+    "manual_change_detection": (PART, "Notalar ve playlist dışındaki değişiklikler görülür", ""),
+}
+assert set(CAPS) == set(CAPABILITY_NAMES)
+
+
+def window_project_name() -> str | None:
+    """Açık projenin dosya adı, FL ana pencere başlığından. Birden çok FL açıksa hedef belirsizdir: None."""
+    if os.name != "nt":
+        return None
+    user32, found, windows = ctypes.windll.user32, [], []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def visit(hwnd, _):
+        cls, title = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(512)
+        user32.GetClassNameW(ctypes.c_void_p(hwnd), cls, 64)
+        if cls.value == "TFruityLoopsMainForm":
+            windows.append(hwnd)
+            user32.GetWindowTextW(ctypes.c_void_p(hwnd), title, 512)
+            m = re.search(r"([^\\/:*?\"<>|]+\.flp)\b", title.value, re.I)
+            if m:
+                found.append(m.group(1).strip())
+        return True
+    user32.EnumWindows(visit, None)
+    return found[0] if len(windows) == len(found) == 1 else None
+
+
+def find_projects(name: str) -> list[Path]:
+    """Bu adı taşıyan proje dosyaları: FL'nin son açılanlar listesi ve Projects klasörü."""
+    hits: list[Path] = []
+    if os.name == "nt":
+        import winreg
+        base = r"Software\Image-Line"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base) as k:
+                versions = [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
+        except OSError:
+            versions = []
+        for v in versions:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{base}\{v}\MRU") as k:
+                    hits += [Path(str(winreg.EnumValue(k, i)[1])) for i in range(winreg.QueryInfoKey(k)[1])]
+            except OSError:
+                continue
+    root = Path.home() / "Documents/Image-Line/FL Studio/Projects"
+    hits += root.rglob("*.flp") if root.is_dir() else []
+    return list({os.path.normcase(f): f for f in hits
+                 if f.name.casefold() == name.casefold() and f.is_file()}.values())
+
+
+def _clamp(v: Any, low: float, high: float, default: float) -> float:
+    if not isinstance(v, int | float) or math.isnan(v):
+        return default
+    return min(high, max(low, float(v)))
+
+
+class FlMcpDaw:
+    name = "flmcp"
+
+    def __init__(self, project_file: Path | None = None, client: Any = None, piano_roll: Any = None,
+                 window_name=window_project_name, find=find_projects):
+        if client is None:
+            try:
+                from fl_studio_mcp import file_bridge
+                from fl_studio_mcp.bridge_client import BridgeClient
+            except ImportError as e:
+                raise RuntimeError("FL köprüsü kurulu değil: uv sync --extra fl") from e
+            client, piano_roll = BridgeClient(timeout=10), file_bridge.stage_and_run
+        self.client, self.piano_roll = client, piano_roll
+        self.project_file, self.window_name, self.find = project_file, window_name, find
+        self._undo: list[tuple[int, int, list[dict]]] = []  # son kontrol noktasından beri ezilen ham notalar
+        self._open: str | None = None  # son okunan projenin dosya adı
+        self._base: Path | None = None  # _undo'nun geçerli olduğu kopya
+        self._lock = threading.RLock()
+
+    def close(self) -> None:
+        self.client.close()
+
+    def connected(self) -> bool:
+        try:
+            return bool(self.client.is_connected())
+        except OSError:
+            return False
+
+    def capabilities(self) -> dict[str, Capability]:
+        return {n: Capability(support=s, evidence=e, fallback=f) for n, (s, e, f) in CAPS.items()}
+
+    def _call(self, action: str, **params: Any) -> Any:
+        try:
+            r = self.client.call(action, **params)
+        except Exception as e:  # RPCError; paket yokken de içe aktarılabilsin diye ada göre ayrılmaz
+            raise (DawDisconnected if LOST.search(str(e)) else DawError)(str(e)) from e
+        if isinstance(r, dict) and r.get("ok") is False:
+            raise DawError(str(r.get("error") or r.get("note") or "FL işlemi kabul etmedi"))
+        return r
+
+    # --- okuma ------------------------------------------------------------
+    def snapshot(self) -> Snapshot:
+        with self._lock:
+            self._open = self.window_name()
+            meta = self._call("project.metadata")
+            mix = self._call("mixer.snapshot")
+            chans = self._call("channels.all")["channels"]
+            pats = self._call("patterns.list")["patterns"]
+        path = self._project_path()
+        return Snapshot(
+            title=path.stem if path else (self._open or ""), path=str(path) if path else None,
+            dirty=meta.get("has_unsaved_changes") is not False, tempo_bpm=round(meta["tempo"], 3),
+            channels=[ChannelState(index=c["index"], name=c["name"] or "", volume=_clamp(c["volume"], 0, 1, 0),
+                                   pan=_clamp(c["pan"], -1, 1, 0), muted=bool(c["is_muted"]),
+                                   mixer_track=max(0, c["fx_track"] or 0)) for c in chans],
+            mixer=[MixerTrackState(index=t["index"], name=t["name"] or "",
+                                   volume_db=_clamp(t["volume_db"], -120, 6, -120), pan=_clamp(t["pan"], -1, 1, 0),
+                                   muted=bool(t["is_muted"]), routes_to=t.get("sends") or [],
+                                   plugins=[str(x.get("name") or "?") for x in t.get("slots") or []
+                                            if isinstance(x, dict)]) for t in mix["tracks"]],
+            patterns=[PatternState(index=p["index"], name=p["name"] or "", notes=None) for p in pats])
+
+    def _project_path(self) -> Path | None:
+        """Açık proje dosyası; pencere adı doğrulamazsa ya da aynı adda dosyalar varsa tahmin edilmez."""
+        name = self.window_name()
+        if not name:
+            return None
+        if self.project_file and self.project_file.name.casefold() == name.casefold() and self.project_file.is_file():
+            return self.project_file
+        hits = self.find(name)
+        return hits[0] if len(hits) == 1 else None
+
+    def _same_project(self) -> None:
+        name = self.window_name()
+        if not name or name != self._open:
+            raise DawError("Açık proje doğrulanamadı: tek FL Studio penceresi ve kaydedilmiş, aynı proje açık olmalı.")
+
+    # --- yazma ------------------------------------------------------------
+    def apply(self, op: Operation) -> None:
+        with self._lock:
+            self._same_project()
+            match op.type:
+                case "set_tempo":
+                    self._call("transport.setTempo", bpm=op.bpm)
+                case "set_channel_volume":
+                    self._call("channels.setVolume", index=op.channel, volume=op.volume)
+                case "set_channel_pan":
+                    self._call("channels.setPan", index=op.channel, pan=op.pan)
+                case "set_channel_mute":
+                    self._call("channels.mute", index=op.channel, muted=op.muted)
+                case "rename_channel":
+                    self._call("channels.setName", index=op.channel, name=op.name)
+                case "route_channel":
+                    self._call("channels.routeToMixer", index=op.channel, mixer_track=op.mixer_track)
+                case "set_mixer_volume":
+                    self._call("mixer.setVolumeDb", track=op.track, db=op.volume_db)
+                case "set_mixer_pan":
+                    self._call("mixer.setPan", track=op.track, pan=op.pan)
+                case "set_mixer_mute":
+                    self._call("mixer.mute", track=op.track, muted=op.muted)
+                case "rename_mixer_track":
+                    self._call("mixer.setName", track=op.track, name=op.name)
+                case "create_pattern":
+                    self._call("patterns.rename", index=op.pattern, name=op.name)
+                case "write_notes":
+                    self._write_notes(op.pattern, op.channel, op.notes)
+                case _:
+                    raise DawError(f"Tanınmayan işlem: {op.type}")
+
+    def _roll(self, pattern: int, channel: int, actions: list[dict]) -> list[dict]:
+        """İşlemleri çalıştırır; hedefteki notaların ham durumunu (pan, renk, slide… dahil) döndürür."""
+        try:
+            r = self.piano_roll(actions, wait_sec=5.0, channel=channel, pattern=pattern, require_target=True,
+                                clear_on_trigger_failure=True, allow_hotkey_fallback=False)
+        except Exception as e:
+            raise (DawDisconnected if LOST.search(str(e)) else DawError)(str(e)) from e
+        if not r.get("ok"):
+            raise DawError(f"Nota betiği çalışmadı: {r.get('error') or r.get('note') or 'yanıt yok'}")
+        return r["state"]["notes"]
+
+    def _write_notes(self, pattern: int, channel: int, notes: list[Note]) -> None:
+        self._replace(pattern, channel, [{"midi": n.pitch, "time_quarters": n.start_beat, "velocity": n.velocity,
+                                          "duration_quarters": n.length_beat} for n in notes])
+
+    def _replace(self, pattern: int, channel: int, notes: list[dict], remember: bool = True) -> None:
+        selected = self._call("project.metadata").get("selected_pattern")
+        try:
+            old = self._roll(pattern, channel, [{"action": "export_only"}])
+            if remember:
+                self._undo.append((pattern, channel, old))
+            # import_notes betikte hata olursa eski notaları kendisi geri koyar
+            self._roll(pattern, channel, [{"action": "import_notes", "clear_first": True, "notes": [
+                {**{k: n[k] for k in NOTE_EXTRA if n.get(k) is not None}, "midi": n["midi"],
+                 "time": n["time_quarters"], "duration": n["duration_quarters"]} for n in notes]}])
+            actual = self._roll(pattern, channel, [{"action": "export_only"}])
+
+            def rows(ns: list[dict], keys: set[str]) -> list[dict]:
+                return [{"pitch": n["midi"], "start_beat": float(n["time_quarters"]),
+                         "length_beat": float(n["duration_quarters"]),
+                         **{k: float(n[k]) for k in keys}}
+                        for n in sorted(ns, key=lambda n: (round(n["time_quarters"], 2), n["midi"],
+                                                           round(n["duration_quarters"], 2)))]
+            keys = {k for k in NOTE_EXTRA if all(n.get(k) is not None for n in notes + actual)}
+            wrong = ops.mismatches(rows(notes, keys), rows(actual, keys), "notes[]")
+            if wrong:
+                raise DawError("Notalar beklendiği gibi yazılmadı: " + "; ".join(wrong[:3]))
+        finally:
+            if selected:  # seçim değişirse boş pattern listeden düşer ve elle değişiklik sanılır
+                self._call("patterns.select", index=selected)
+
+    # --- kontrol noktası ----------------------------------------------------
+    def checkpoint(self, target: Path) -> Path:
+        with self._lock:
+            snap = self.snapshot()
+            if not snap.path:
+                raise DawError("Açık projenin dosyası bulunamadı. Projeyi bir çalışma kopyası olarak kaydet; "
+                               "aynı adda birden çok proje varsa ayarlardan dosyayı seç.")
+            if snap.dirty:
+                raise DawError("Projede kaydedilmemiş değişiklik var. FL Studio'da Ctrl+S ile kaydedip yeniden dene.")
+            src = Path(snap.path)
+            before = src.stat()
+            out = target / src.name
+            tmp = out.with_suffix(".tmp")
+            shutil.copyfile(src, tmp)
+            after = src.stat()
+            if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+                tmp.unlink()
+                raise DawError("Proje kopyalanırken kaydedildi; yeniden dene.")
+            os.replace(tmp, out)
+            (target / "durum.json").write_text(snap.model_dump_json(), encoding="utf-8")
+            self._undo.clear()
+            self._base = out
+            return out
+
+    def restore(self, checkpoint: Path) -> None:
+        with self._lock:
+            if checkpoint != self._base:
+                # Notalar okunamadığı için eski kopyaya alan alan dönmek eksik kalırdı.
+                raise DawError(f"FL Studio açık projeyi komutla değiştiremiyor. Hazırlanan kopyayı FL'de aç: "
+                               f"{self._copy_out(checkpoint)}")
+            try:
+                want = Snapshot.model_validate_json((checkpoint.parent / "durum.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                raise DawError(f"Kopyanın durum kaydı okunamadı: {e}") from e
+            now = self.snapshot()
+            if self._open != checkpoint.name:
+                raise DawError(f"FL Studio'da başka bir proje açık. Kopya: {checkpoint}")
+            if len(now.channels) != len(want.channels) or len(now.mixer) != len(want.mixer):
+                raise DawError(f"Kanal ya da mixer sayısı değişmiş. Kopyayı FL Studio'da aç: {checkpoint}")
+            for pattern, channel, notes in reversed(self._undo[:]):
+                self._replace(pattern, channel, notes, remember=False)
+                self._undo.pop()
+            if now.tempo_bpm != want.tempo_bpm:
+                self._call("transport.setTempo", bpm=want.tempo_bpm)
+            for a, b in zip(now.channels, want.channels):
+                for field, action, arg in (("volume", "channels.setVolume", "volume"), ("pan", "channels.setPan", "pan"),
+                                           ("muted", "channels.mute", "muted"), ("name", "channels.setName", "name"),
+                                           ("mixer_track", "channels.routeToMixer", "mixer_track")):
+                    if getattr(a, field) != getattr(b, field):
+                        self._call(action, index=b.index, **{arg: getattr(b, field)})
+            for a, b in zip(now.mixer, want.mixer):
+                for field, action, arg in (("volume_db", "mixer.setVolumeDb", "db"), ("pan", "mixer.setPan", "pan"),
+                                           ("muted", "mixer.mute", "muted"), ("name", "mixer.setName", "name")):
+                    if getattr(a, field) != getattr(b, field):
+                        self._call(action, track=b.index, **{arg: getattr(b, field)})
+
+    def _copy_out(self, checkpoint: Path) -> Path:
+        """Arşiv kopyası düzenlenmesin diye projenin yanına yeni bir dosya koyar; üzerine yazmaz."""
+        src = self._project_path()
+        folder = src.parent if src else checkpoint.parent
+        for n in range(1, 1000):
+            out = folder / f"{checkpoint.stem} (geri yükleme {n}).flp"
+            try:
+                with open(out, "xb") as f:
+                    f.write(checkpoint.read_bytes())
+                return out
+            except FileExistsError:
+                continue
+        raise DawError("Geri yükleme kopyası için boş ad bulunamadı.")
+
+    def render(self, target: Path, timeout: float) -> Path:
+        raise DawError("FL Studio açıkken render alınamıyor. WAV olarak dışa aktarıp panelden ekle.")

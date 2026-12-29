@@ -1,0 +1,204 @@
+"""Bileşenleri bağlar. Kural burada değil, ilgili modüldedir."""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+
+from .audio import analysis, mastering, render_qa
+from .core import config as cfg
+from .core.contracts import FeedbackIn, MemoryHit, PreferenceStatus, Strict, new_id
+from .core.errors import Conflict, Forbidden, Invalid
+from .daw.base import DawAdapter
+from .daw.fake import FakeDaw
+from .daw.gateway import Gateway
+from .memory.feedback import Feedback
+from .memory.importer import Entry, create_project_card, scan
+from .memory.index import Index
+from .memory.preferences import Preferences
+from .memory.vault import Vault
+from .orchestrator.engine import Engine
+from .providers.base import Provider
+from .providers.cli import cli_providers
+from .storage import maintenance
+from .storage.db import Database
+from .storage.store import Store
+from .workers import reports
+from .workers.scheduler import Scheduler
+
+log = logging.getLogger("auralith")
+
+
+class CardIn(Strict):
+    path: Path
+    genre: list[str] = Field(default_factory=list, max_length=10)
+    status: Literal["draft", "approved"] = "draft"
+    rights: Literal["unknown", "user_authorized"] = "unknown"
+    bpm: float | None = Field(default=None, ge=10, le=522)
+    key: str = Field(default="", max_length=20)
+    brief: str = Field(default="", max_length=4000)
+    comment: str = Field(default="", max_length=4000)
+    decisions: str = Field(default="", max_length=4000)
+    counterexamples: str = Field(default="", max_length=4000)
+
+
+def make_daw(config: cfg.Config, home: Path) -> DawAdapter:
+    if config.daw.adapter == "flmcp":
+        from .daw.flmcp import FlMcpDaw
+        return FlMcpDaw(config.daw.project_file)
+    return FakeDaw()
+
+
+class Services:
+    def __init__(self, home: Path, *, daw: DawAdapter | None = None, providers: dict[str, Provider] | None = None):
+        self.home = home
+        self.config = cfg.load(home)
+        self.db = Database(home / "auralith.db")
+        self.store = Store(self.db, home)
+        self.store.recover()
+        self.daw = daw or make_daw(self.config, home)
+        self.gateway = Gateway(self.store, self.daw)
+        self.providers = providers if providers is not None else cli_providers(home)
+        self.engine = Engine(self.store, self.gateway, self.providers, lambda: self.config, self.recall)
+        self._open_vault()
+        self.last_seen = time.time()
+        self._status: tuple[float, list[dict]] = (0, [])
+        self._status_lock = threading.Lock()
+
+    def _open_vault(self) -> None:
+        self.vault = Vault(cfg.vault_dir(self.home, self.config))
+        self.index = Index(self.db, self.vault)
+        self.preferences = Preferences(self.db, self.vault, self.index)
+        self.feedbacks = Feedback(self.preferences)
+        self.scheduler = Scheduler(self.db, {
+            "weekly": lambda: reports.weekly_report(self.db, self.vault),
+            "monthly": lambda: reports.monthly_report(self.db, self.vault),
+            "quarterly": lambda: reports.quarterly_report(self.db, self.vault)})
+
+    def start(self) -> None:
+        self.index.reindex()
+        if self.config.memory.vault_write:
+            self.scheduler.start()
+
+    def stop(self) -> None:
+        self.engine.close()
+        self.scheduler.stop()
+        if hasattr(self.daw, "close"):
+            self.daw.close()
+
+    def touch(self) -> None:
+        self.last_seen = time.time()
+
+    def set_config(self, new: cfg.Config) -> None:
+        old = self.config
+        for ref in (new.models.router, new.models.producer, new.models.mix_engineer, new.models.critic,
+                    new.models.curator, *new.models.fallbacks):
+            if ref.provider not in self.providers:
+                raise Invalid(f"Bilinmeyen sağlayıcı: {ref.provider}")
+            if ref.model.startswith("-") or not all(c.isalnum() or c in "-_. ()/:" for c in ref.model):
+                raise Invalid("Model adı geçersiz karakter içeriyor.")
+        if new.vault_path and not new.vault_path.is_absolute():
+            raise Invalid("Vault yolu tam yol olmalı.")
+        cfg.save(self.home, new)
+        self.config = new
+        if (new.vault_path, new.memory) != (old.vault_path, old.memory):
+            self.scheduler.stop()
+            self._open_vault()
+            self.start()
+
+    def provider_status(self) -> list[dict]:
+        """CLI durum komutları yavaştır; 60 saniye saklanır, ilk istek bekletilmez."""
+        at, rows = self._status
+        if time.time() - at > 60 and self._status_lock.acquire(blocking=False):
+            def work():
+                try:
+                    self._status = (time.time(), [p.status() for p in self.providers.values()])
+                finally:
+                    self._status_lock.release()
+            threading.Thread(target=work, daemon=True).start()
+        return rows or [{"id": p.id, "label": p.label, "installed": None, "signed_in": None}
+                        for p in self.providers.values()]
+
+    def recall(self, query: str) -> list[MemoryHit]:
+        """Onaylı tercihler her zaman, kalan yer arama sonucuyla. En çok 6 kısa not."""
+        try:
+            self.index.reindex()  # kullanıcı notu düzenlemiş ya da erişimi kapatmış olabilir
+            confirmed = [MemoryHit(note_id=p.id, version=p.version, kind="preference", status=p.status,
+                                   snippet=(f"[{', '.join(p.scope.genres)}] " if p.scope.genres else "") + p.claim[:220],
+                                   score=1, path="") for p in self.preferences.list()
+                         if p.status == PreferenceStatus.CONFIRMED][:4]
+            known = {h.note_id for h in confirmed}
+            return (confirmed + [h for h in self.index.search(query) if h.note_id not in known])[:6]
+        except Exception:
+            log.exception("hafıza okunamadı")  # hafıza olmadan da çalışılır
+            return []
+
+    def feedback(self, f: FeedbackIn) -> dict:
+        fid = self.feedbacks.record(f)
+        candidate = self.feedbacks.curate(fid)
+        if candidate:
+            candidate = self.preferences.validate(candidate.id)
+        return {"id": fid, "candidate": candidate}
+
+    def master(self, artifact_id: str, profile: mastering.DeliveryProfile) -> dict:
+        """Render'dan yeni bir master dosyası üretir; kaynak değişmez."""
+        art = self.store.artifact(artifact_id)
+        if art["kind"] != "render":
+            raise Conflict("Master yalnız render kaydından alınır.")
+        src = self.store.artifact_path(artifact_id)
+        dst = src.with_name(new_id("master") + ".wav")
+        result = mastering.master(src, dst, profile)
+        new = self.store.add_artifact(art["project_id"], art["revision_id"], "master", dst)
+        metrics = {**result["metrics"], "problems": analysis.problems(result["metrics"]),
+                   "delivery": {k: v for k, v in result.items() if k != "metrics"},
+                   "profile": profile.model_dump(mode="json")}
+        self.store.add_analysis(new["id"], analysis.ALGORITHM_VERSION, metrics)
+        return self.store.artifact(new["id"])
+
+    def _allowed(self, path: Path) -> list[Path]:
+        allowed = self.config.privacy.allowed_asset_roots
+        if not any(path.resolve().is_relative_to(a.resolve()) for a in allowed):
+            raise Forbidden(f"Bu klasör izinli değil: {path}. Önce ayarlardan izin ver.")
+        return allowed
+
+    def attach_audio(self, revision_id: str, path: Path) -> dict:
+        self._allowed(path)
+        return self.engine.attach(revision_id, path.resolve())
+
+    def import_scan(self, roots: list[Path]) -> list[dict]:
+        allowed = [a for r in roots for a in self._allowed(r)]
+        return [{"path": str(e.path), "sha256": e.sha256, "size": e.size, "kind": e.kind}
+                for e in scan(roots, allowed)]
+
+    def import_card(self, card: CardIn) -> dict:
+        """Geçmiş proje için kaynaklı not. Kaynak dosya kopyalanmaz ve değiştirilmez."""
+        found: list[Entry] = scan([card.path], self._allowed(card.path))
+        if not found:
+            raise Invalid("Dosya okunamadı ya da FLP, WAV veya MIDI değil.")
+        entry, technical = found[0], ""
+        if entry.kind == "wav" and render_qa.check_render(entry.path)["ok"]:
+            m = analysis.analyze(entry.path)
+            technical = (f"Yerel ölçüm ({analysis.ALGORITHM_VERSION}): {m['loudness']['integrated_lufs']} LUFS. "
+                         + " ".join(p["message"] for p in analysis.problems(m)))
+        answers = card.model_dump(exclude={"path"})
+        r = create_project_card(self.vault, entry, {**answers, "technical": technical})
+        self.index.reindex()
+        return {"note": r.path.relative_to(self.vault.root).as_posix(), "conflict": r.conflict}
+
+    def backup(self) -> Path:
+        return maintenance.backup(self.db, self.home, self.vault.root)
+
+    def delete_project(self, pid: str, confirm: bool) -> dict:
+        """Onaysız çağrı yalnız neyin silineceğini söyler."""
+        if not confirm:
+            return {"deleted": False, **maintenance.project_usage(self.store, self.vault.root, pid)}
+        with self.gateway.lock:
+            out = maintenance.delete_project(self.store, self.vault.root, pid)
+            if self.gateway.last_project == pid:
+                self.gateway.last_project = None
+        self.index.reindex()
+        return {"deleted": True, **out}
