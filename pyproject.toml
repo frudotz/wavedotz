@@ -1,0 +1,44 @@
+[project]
+name = "auralith"
+version = "0.1.0"
+description = "FL Studio için yerel, geri alınabilir ve ölçülebilir AI prodüksiyon asistanı"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "fastapi",
+  "uvicorn",
+  "pydantic>=2",
+  "pyyaml",
+  "numpy",
+  "scipy",
+  "mido",
+]
+
+[project.optional-dependencies]
+# Gerçek FL Studio köprüsü (MIT). Sürüm ve hash uv.lock ile sabit.
+fl = ["flmcp-studio==2.0.0"]
+
+[project.scripts]
+auralith = "auralith.__main__:main"
+
+[project.gui-scripts]
+# Konsol penceresi açmadan başlatır (Başlat menüsü kısayolu)
+auralithw = "auralith.__main__:main"
+
+[dependency-groups]
+dev = ["pytest", "httpx"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["backend/auralith"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"apps/panel" = "auralith/panel"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["real_fl: gerçek FL Studio ister; varsayılan koşuda atlanır"]
