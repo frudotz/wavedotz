@@ -1,8 +1,10 @@
 """Gerçek FL Studio testi. Yalnız adı 'auralith-test' ile başlayan, kaydedilmiş bir deneme projesinde yazar.
 
+AURALITH_TEST_FLP: proje dosyası. AURALITH_TEST_SAVE=1: deneme projesini test kaydeder.
 Çalıştırma: AURALITH_REAL_FL=1 uv run pytest tests/e2e -m real_fl -s
 """
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,21 @@ from auralith.storage.store import Store
 
 pytestmark = [pytest.mark.real_fl,
               pytest.mark.skipif(os.environ.get("AURALITH_REAL_FL") != "1", reason="gerçek FL Studio istenmedi")]
+
+
+def save(daw):
+    """Yalnız AURALITH_TEST_SAVE=1 ile deneme projesini kaydeder. Üründe böyle bir yol yoktur."""
+    snap = daw.snapshot()
+    if not snap.dirty:
+        return
+    if os.environ.get("AURALITH_TEST_SAVE") != "1" or not Path(snap.path or "").name.startswith("auralith-test"):
+        pytest.fail("Deneme projesini Ctrl+S ile kaydet")
+    daw._call("project.save")
+    end = time.monotonic() + 10
+    while daw.snapshot().dirty:
+        if time.monotonic() > end:
+            pytest.fail("Deneme projesi kaydedilemedi")
+        time.sleep(0.3)
 
 
 @pytest.fixture
@@ -32,8 +49,7 @@ def gw(tmp_path):
     snap = daw.snapshot()
     if not snap.path or not snap.title.casefold().startswith("auralith-test"):
         pytest.fail(f"Açık proje deneme projesi değil: {snap.title!r}")
-    if snap.dirty:
-        pytest.fail("Deneme projesini Ctrl+S ile kaydet")
+    save(daw)
     store = Store(Database(tmp_path / "a.db"), tmp_path)
     yield Gateway(store, daw)
     store.db.close()
