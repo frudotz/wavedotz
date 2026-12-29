@@ -24,19 +24,29 @@ class DawAdapter(Protocol):
 
     def snapshot(self) -> Snapshot: ...
 
-    def apply(self, op: Operation) -> None:
-        """Tek atomik işlem. Yapılamazsa DawError."""
+    def apply(self, op: Operation, notes: str | None = None) -> str | None:
+        """Tek atomik işlem. Yapılamazsa DawError.
 
-    def checkpoint(self, target: Path) -> Path:
-        """Geri dönülebilir kopyayı `target` klasörüne yazar, dosya yolunu döndürür."""
+        `notes`: ezilecek notaların beklenen özeti; tutmuyorsa yazmaz. Yazılan notaların özetini döndürür."""
+
+    def checkpoint(self, target: Path, expected: Snapshot) -> Path:
+        """Geri dönülebilir kopyayı `target` klasörüne yazar, dosya yolunu döndürür.
+
+        Kopyası alınan proje `expected` ile aynı dosya ve aynı durum değilse DawError."""
 
     def restore(self, checkpoint: Path, expected: Snapshot | None = None) -> None:
         """Kopyadaki duruma döner. Açık projeyi değiştiremiyorsa DawError.
 
         `expected` verilirse canlı durum hâlâ o değilse (kullanıcı araya girdiyse) hiçbir şey yazmaz."""
 
-    def note_digest(self, pattern: int, channel: int) -> tuple[str, int] | None:
-        """Snapshot'ın göstermediği notaların özeti ve sayısı; snapshot notaları içeriyorsa None."""
+    def saved_state(self) -> str | None:
+        """Kaydedilmiş proje dosyasının izi; kaydedilmemiş değişiklik varsa DawError.
+
+        Snapshot notaları içeriyorsa gerekmez: None."""
+
+    def note_digest(self, pattern: int, channel: int) -> str | None:
+        """Snapshot'ın göstermediği notaların özeti. FL'de okumak bile projeyi 'kaydedilmemiş' yapar;
+        yalnız kontrol noktasından sonra çağrılır."""
 
     def render(self, target: Path, timeout: float) -> Path:
         """Tam mix WAV yazar."""

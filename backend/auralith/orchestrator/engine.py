@@ -32,7 +32,6 @@ class Engine:
         self.store, self.gateway, self.providers = store, gateway, providers
         self.config, self.memory = config, memory
         self.cancels: dict[str, threading.Event] = {}  # çalışma bitene kadar aynı nesne
-        self.left: dict[str, float] = {}  # onay beklerken durdurulan süre bütçesi
         self.lock = threading.RLock()  # durum geçişi ile iptal kararı birlikte
         self.retry_wait = 2.0
         self.blocked = ""  # doluysa yeni çalışma başlamaz
@@ -40,8 +39,6 @@ class Engine:
     # --- dışarıdan çağrılanlar -------------------------------------------
     def start(self, req: RunRequest) -> dict:
         cfg = self.config()
-        if self.blocked:
-            raise Conflict(self.blocked)
         if req.provider and req.provider not in self.providers:
             raise Invalid("Bilinmeyen sağlayıcı.")
         if req.mode == Mode.AUTONOMOUS and not self.gateway.autonomous_allowed():
@@ -49,7 +46,12 @@ class Engine:
         project, manual = self.gateway.sync()
         if req.project_id and req.project_id != project["id"]:
             raise Conflict("FL Studio'da başka bir proje açık.")
-        run = self.store.add_run(project["id"], project["active_revision"], req, req.budget or cfg.execution.budget)
+        with self.lock:  # güncelleme ve iptal, kaydı yarım görmesin
+            if self.blocked:
+                raise Conflict(self.blocked)
+            run = self.store.add_run(project["id"], project["active_revision"], req,
+                                     req.budget or cfg.execution.budget)
+            self.cancels[run["id"]] = threading.Event()
         self.store.emit(run["id"], "run.started", revision=project["active_revision"], mode=req.mode)
         if manual:
             self.store.emit(run["id"], "manual_change.detected", revision=project["active_revision"],
@@ -118,7 +120,6 @@ class Engine:
 
     def _forget(self, run_id: str) -> None:
         self.cancels.pop(run_id, None)
-        self.left.pop(run_id, None)
 
     def _finish(self, run_id: str, status: RunStatus, message: str) -> None:
         failed = status == S.FAILED
@@ -179,6 +180,9 @@ class Engine:
         rid, budget = run["id"], run["budget"]
         if not self.store.move_run(rid, {S.QUEUED, S.RUNNING}, S.RUNNING):
             return
+        if self.cancels[rid].is_set():
+            raise ProviderCancelled("Durduruldu.")
+        unresolved = feedback  # yalnız sorunlu render sonrası dolu gelir
         deadline = deadline or time.monotonic() + budget["max_seconds"]
         req = RunRequest(prompt=run["prompt"], mode=run["mode"], scope=Scope(**run["scope"]))
         role, reason = routing.route(req.prompt)
@@ -215,6 +219,8 @@ class Engine:
         if self.cancels[rid].is_set():
             raise ProviderCancelled("Durduruldu.")
         if not plan.proposal.operations:
+            if unresolved:
+                return self._finish(rid, S.AWAITING_HUMAN, f"{plan.proposal.summary}\n\nDüzelmeyen sorun. {unresolved}")
             return self._finish(rid, S.DONE, plan.proposal.summary)
         wait = plan.needs_approval and req.mode != Mode.READ_ONLY
         self.store.emit(rid, "plan.ready", revision=plan.base_revision, plan_id=plan.id, risk=plan.risk,
@@ -225,9 +231,8 @@ class Engine:
         with self.lock, self.store.db.tx():
             if self.cancels[rid].is_set():
                 raise ProviderCancelled("Durduruldu.")
-            self.left[rid] = deadline - time.monotonic()
             self.store.move_run(rid, {S.RUNNING}, S.AWAITING_APPROVAL if wait else S.RUNNING, plan=plan,
-                                base_revision=plan.base_revision)
+                                base_revision=plan.base_revision, seconds_left=deadline - time.monotonic())
             if wait:
                 self.store.emit(rid, "approval.requested", plan_id=plan.id, risk=plan.risk)
         if not wait:
@@ -251,7 +256,8 @@ class Engine:
     # --- uygulama ----------------------------------------------------------
     def _apply(self, run: dict, plan: Plan, approved: bool) -> None:
         rid, mode, cancel = run["id"], Mode(run["mode"]), self.cancels[run["id"]]
-        deadline = time.monotonic() + self.left.pop(rid, run["budget"]["max_seconds"])
+        deadline = time.monotonic() + (
+            run["budget"]["max_seconds"] if run["seconds_left"] is None else run["seconds_left"])
 
         def late() -> bool:
             return time.monotonic() >= deadline

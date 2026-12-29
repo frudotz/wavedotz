@@ -249,8 +249,8 @@ class Plan(Strict):
     risk: Risk
     proposal: Proposal
     diff: list[dict[str, Any]] = Field(default_factory=list)
-    # "pattern:kanal" -> plan hazırlanırken okunan notaların özeti (snapshot notaları göstermiyorsa)
-    note_digests: dict[str, str] = Field(default_factory=dict)
+    # Snapshot'ın göstermediği notalar ezilecekse: planın dayandığı kaydedilmiş dosyanın izi
+    saved_state: str | None = None
     needs_approval: bool = True
 
 

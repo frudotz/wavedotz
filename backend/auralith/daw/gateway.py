@@ -61,36 +61,38 @@ class Gateway:
     def plan(self, run_id: str, project: dict, proposal: Proposal, scope: Scope, mode: Mode) -> Plan:
         snap = self.store.snapshot(project["active_revision_id"])
         risk, diff, _ = ops.review(snap, proposal, scope, self.capabilities())
-        digests: dict[str, str] = {}
-        if mode != Mode.READ_ONLY:
-            with self.lock:
-                for op, d in zip(proposal.operations, diff):
-                    seen = self._notes(snap, op)
-                    if seen and f"{op.pattern}:{op.channel}" not in digests:
-                        digests[f"{op.pattern}:{op.channel}"] = seen[0]
-                        d["before"] = f"{seen[1]} nota"
+        saved = None
+        if mode != Mode.READ_ONLY and any(self._hidden(snap, op) for op in proposal.operations):
+            saved = self._saved()
         return Plan(id=new_id("plan"), run_id=run_id, base_revision=project["active_revision"], risk=risk,
-                    proposal=proposal, diff=diff, note_digests=digests, needs_approval=ops.needs_approval(risk, mode))
+                    proposal=proposal, diff=diff, saved_state=saved, needs_approval=ops.needs_approval(risk, mode))
 
-    def _notes(self, snap: Snapshot, op) -> tuple[str, int] | None:
-        """Projede var olan ama snapshot'ın göstermediği notalar."""
-        if op.type != "write_notes" or not any(p.index == op.pattern and p.notes is None for p in snap.patterns):
-            return None
-        try:
-            return self.daw.note_digest(op.pattern, op.channel)
-        except DawError as e:
-            raise Unavailable(f"Hedef notalar okunamadı. {e}") from e
+    @staticmethod
+    def _hidden(snap: Snapshot, op) -> bool:
+        """Projede olabilecek ama snapshot'ın göstermediği notaları ezer mi."""
+        return op.type == "write_notes" and any(p.index == op.pattern and p.notes is None for p in snap.patterns)
+
+    def _saved(self) -> str | None:
+        with self.lock:
+            try:
+                return self.daw.saved_state()
+            except (DawError, OSError) as e:
+                raise Unavailable(str(e)) from e
 
     def _checkpoint(self, pid: str, revision: dict) -> dict:
         """Revizyonun taze dosya kopyası. Eskisi kullanılmaz: snapshot'ta görünmeyen değişiklik olabilir."""
         folder = self.store.artifact_folder(pid) / revision["id"] / new_id("kopya")
         folder.mkdir(parents=True)
         want = self.store.snapshot(revision["id"])
-        path = self.daw.checkpoint(folder)
+        try:
+            path = self.daw.checkpoint(folder, want)
+        except DawError:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
         if not path.is_file() or path.stat().st_size == 0:
             raise DawError("Kontrol noktası dosyası oluşmadı.")
         live = self.daw.snapshot()
-        if live.path != want.path or snapshot_hash(live) != revision["snapshot_hash"]:
+        if live.dirty or live.path != want.path or snapshot_hash(live) != revision["snapshot_hash"]:
             shutil.rmtree(folder)
             raise DawError("Kopya alınırken proje değişti ya da başka bir proje açıldı.")
         art = self.store.add_artifact(pid, revision["id"], "checkpoint", path)
@@ -123,19 +125,20 @@ class Gateway:
                 raise Conflict("Bu plan daha önce çalıştırıldı.")
             if cancelled():
                 return Outcome("cancelled", message="Hiçbir işlem uygulanmadı.")
+            hidden = [op for op in plan.proposal.operations if self._hidden(state, op)]
+            if hidden and plan.saved_state != self._saved():
+                raise StaleRevision("Proje dosyası bu plandan sonra değişti; plan uygulanmadı.")
             try:
                 base = self._checkpoint(project_id, base)
             except (AuralithError, DawError, OSError) as e:
                 raise Unavailable(f"Kontrol noktası alınamadı, işlem yapılmadı. {e}") from e
             emit("checkpoint.created", revision=base["number"], message="Kontrol noktası alındı.")
-            checked = set()
-            for op in plan.proposal.operations:
-                key = f"{getattr(op, 'pattern', None)}:{getattr(op, 'channel', None)}"
-                seen = None if key in checked else self._notes(state, op)
-                if seen:
-                    checked.add(key)
-                    if plan.note_digests.get(key) != seen[0]:
-                        raise StaleRevision("Hedef notalar bu plandan sonra değişti; plan uygulanmadı.")
+            notes: dict[str, str] = {}
+            try:
+                for op in hidden:
+                    notes[f"{op.pattern}:{op.channel}"] = self.daw.note_digest(op.pattern, op.channel)
+            except DawError as e:
+                raise Unavailable(f"Hedef notalar okunamadı, işlem yapılmadı. {e}") from e
 
             done = 0
             for n, op in enumerate(plan.proposal.operations):
@@ -147,7 +150,10 @@ class Gateway:
                 error, actual = "", None
                 try:
                     try:
-                        self.daw.apply(op)
+                        target = f"{getattr(op, 'pattern', None)}:{getattr(op, 'channel', None)}"
+                        written = self.daw.apply(op, notes.get(target))
+                        if written:
+                            notes[target] = written
                     except DawDisconnected:
                         raise
                     except Exception as e:  # adaptör hatası projeyi yarım bırakmasın
@@ -164,11 +170,11 @@ class Gateway:
                     return Outcome("needs_human", base, done, "Çalışma sırasında başka bir proje açıldı ya da proje "
                                    "farklı kaydedildi; yazma durdu. Son işlemin sonucu bilinmiyor.")
                 wrong = ops.mismatches(expected, actual)
-                if error or wrong:
-                    error = error or "Geri okuma beklenen sonucu vermedi: " + "; ".join(wrong[:3])
+                foreign = ops.foreign_changes(state, expected, actual)
+                if error or wrong or foreign:
+                    error = error or "Geri okuma beklenen sonucu vermedi: " + "; ".join((wrong or foreign)[:3])
                     self.store.journal_end(key, "failed", error=error)
                     emit("operation.failed", op=op.type, target=d["target"], message=error)
-                    foreign = ops.foreign_changes(state, expected, actual)
                     if foreign:  # geri dönmek kullanıcının değişikliğini silerdi
                         rev = self.store.add_revision(project_id, actual, "Çalışma sırasında elle değişiklik")
                         emit("manual_change.detected", revision=rev["number"],

@@ -59,24 +59,25 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
     return s, {"op": op.type, "target": target, "before": before, "after": after}
 
 
-def mismatches(expected: Any, actual: Any, path: str = "") -> list[str]:
-    """Toleranslı karşılaştırma. DAW'ın okuyamadığı notalar (None) karşılaştırılmaz."""
+def mismatches(expected: Any, actual: Any, path: str = "", exact: bool = False) -> list[str]:
+    """Toleranslı karşılaştırma; `exact` yalnız okuma yuvarlamasını hoş görür. DAW'ın okuyamadığı notalar (None) karşılaştırılmaz."""
     if isinstance(expected, Snapshot):
         skip = {"dirty", "path", "title"}
-        return mismatches(expected.model_dump(exclude=skip), actual.model_dump(exclude=skip))
+        return mismatches(expected.model_dump(exclude=skip), actual.model_dump(exclude=skip), exact=exact)
     key = path.rsplit(".", 1)[-1]
     if key == "notes" and (expected is None or actual is None):
         return []
     if isinstance(expected, dict) and isinstance(actual, dict):
         return [m for k in sorted(expected.keys() | actual.keys())
-                for m in mismatches(expected.get(k), actual.get(k), f"{path}.{k}".strip("."))]
+                for m in mismatches(expected.get(k), actual.get(k), f"{path}.{k}".strip("."), exact)]
     if isinstance(expected, list) and isinstance(actual, list):
         if len(expected) != len(actual):
             return [f"{path}: {len(expected)} yerine {len(actual)} öğe"]
-        return [m for i, (a, b) in enumerate(zip(expected, actual)) for m in mismatches(a, b, f"{path}[{i}]")]
+        return [m for i, (a, b) in enumerate(zip(expected, actual)) for m in mismatches(a, b, f"{path}[{i}]", exact)]
     if isinstance(expected, float) and isinstance(actual, int | float):
         # -60 dB altı FL'de sessizdir
-        same = abs(expected - actual) <= TOLERANCE.get(key, 1e-6) or (key == "volume_db" and max(expected, actual) <= -60)
+        near = 6e-4 if exact else TOLERANCE.get(key, 1e-6)
+        same = abs(expected - actual) <= near or (key == "volume_db" and max(expected, actual) <= -60)
     else:
         same = expected == actual
     return [] if same else [f"{path}: beklenen {expected}, okunan {actual}"]
@@ -86,8 +87,8 @@ def foreign_changes(before: Snapshot, expected: Snapshot, actual: Snapshot) -> l
     """İşlemin hedefi dışında kalan farklar: bunları biz yapmadık, kullanıcı yaptı."""
     def places(rows: list[str]) -> set[str]:
         return {r.split(": ", 1)[0].split(".notes")[0] for r in rows}
-    own = places(mismatches(before, expected))
-    return [r for r in mismatches(expected, actual) if not places([r]) & own]
+    own = places(mismatches(before, expected, exact=True))
+    return [r for r in mismatches(expected, actual, exact=True) if not places([r]) & own]
 
 
 def check_scope(op: Operation, scope: Scope) -> None:

@@ -56,7 +56,7 @@ class FakeDaw:
         with self._lock:
             return self.state.model_copy(deep=True)
 
-    def apply(self, op: Operation) -> None:
+    def apply(self, op: Operation, notes: str | None = None) -> None:
         self._need()
         if self.before_apply:
             self.before_apply(op)
@@ -64,13 +64,18 @@ class FakeDaw:
             self.state, _ = ops.simulate(self.state, op)
             self.writes += 1
 
-    def checkpoint(self, target: Path) -> Path:
+    def checkpoint(self, target: Path, expected: Snapshot) -> Path:
         self._need()
+        if ops.mismatches(expected, self.state, exact=True):
+            raise DawError("Proje değişti.")
         f = target / "proje.fake.json"
         tmp = f.with_suffix(".tmp")
         tmp.write_text(self.state.model_dump_json(), encoding="utf-8")
         shutil.move(tmp, f)
         return f
+
+    def saved_state(self) -> None:
+        return None
 
     def note_digest(self, pattern: int, channel: int) -> None:
         return None
@@ -78,7 +83,7 @@ class FakeDaw:
     def restore(self, checkpoint: Path, expected: Snapshot | None = None) -> None:
         self._need()
         with self._lock:
-            if expected and ops.mismatches(expected, self.state):
+            if expected and ops.mismatches(expected, self.state, exact=True):
                 raise DawError("Proje bu sırada elle değiştirildi; geri alma yapılmadı.")
             self.state = Snapshot.model_validate_json(checkpoint.read_text(encoding="utf-8"))
 

@@ -21,9 +21,10 @@ class Bridge:
         self.notes = {(1, 0): [dict(midi=36, time_quarters=0.0, duration_quarters=1.0, velocity=.8, pan=.2, color=3,
                                     slide=True, porta=False, muted=False, pitchofs=7, release=.4, fcut=.6, fres=.3)]}
         self.lie = False
+        self.asleep = False
 
     def is_connected(self):
-        return self.up
+        return self.up and not self.asleep
 
     def call(self, action, **p):
         if not self.up:
@@ -55,6 +56,7 @@ class Bridge:
 
     def roll(self, actions, channel, pattern, **_):
         self.selected = pattern
+        self.dirty = True  # gerçek FL 26.2.3 davranışı: okumak bile işaretler
         key = (pattern, channel)
         for a in actions:
             if a["action"] == "import_notes":
@@ -211,9 +213,9 @@ def test_project_switched_during_checkpoint_is_never_written(fl):
     gw.daw.find = lambda name: [other]
     real = gw.daw.checkpoint
 
-    def switch(target):
+    def switch(target, expected):
         gw.daw.window_name = lambda: "baska.flp"
-        return real(target)
+        return real(target, expected)
     gw.daw.checkpoint = switch
     with pytest.raises(Unavailable, match="başka bir proje"):
         planned(gw, TEMPO)()
@@ -221,12 +223,30 @@ def test_project_switched_during_checkpoint_is_never_written(fl):
 
 
 def test_notes_edited_while_waiting_for_approval_are_kept(fl):
-    b, gw, _ = fl
+    b, gw, flp = fl
     go = planned(gw, NOTES)
     b.notes[(1, 0)][0]["midi"] = 58
-    with pytest.raises(StaleRevision, match="notalar"):
+    b.dirty = True
+    with pytest.raises(Unavailable, match="Ctrl"):
+        go()
+    b.dirty = False
+    flp.write_bytes(b"FLhd-v2 kaydedildi")
+    with pytest.raises(StaleRevision, match="dosyası"):
         go()
     assert b.notes[(1, 0)][0]["midi"] == 58
+
+
+def test_planning_does_not_read_notes_because_reading_dirties_the_project(fl):
+    b, gw, _ = fl
+    go = planned(gw, NOTES)
+    assert not b.dirty and go().status == "applied"
+
+
+def test_sleeping_script_is_woken_before_reporting_disconnected(fl):
+    b, gw, _ = fl
+    real = b.call
+    b.asleep, b.call = True, lambda action, **p: {} if action == "meta.ping" else real(action, **p)
+    assert gw.daw.connected()
 
 
 def test_existing_checkpoint_does_not_allow_writing_to_unsaved_project(fl):
@@ -273,3 +293,103 @@ def test_large_change_split_into_small_steps_needs_approval(fl):
         {"type": "set_mixer_volume", "track": 2, "volume_db": -3.0 * i} for i in range(1, 6)]})
     run = gw.store.add_run(project["id"], 1, RunRequest(prompt="x"), Budget())
     assert gw.plan(run["id"], project, p, Scope(), Mode.COLLABORATIVE).needs_approval
+
+
+# --- ikinci inceleme (2026-12-30) ---
+def after(b, action, then):
+    """Köprü çağrısından hemen sonra bir kez çalışır."""
+    real, left = b.call, [1]
+
+    def call(name, **p):
+        out = real(name, **p)
+        if name == action and left:
+            left.pop()
+            then()
+        return out
+    b.call = call
+
+
+def test_checkpoint_of_another_project_is_refused_even_if_user_switches_back(fl):
+    b, gw, flp = fl
+    other = flp.with_name("baska.flp")
+    other.write_bytes(b"FLhd-B")
+    gw.daw.find = lambda name: [other]
+    real = gw.daw.checkpoint
+
+    def switch(target, expected):
+        gw.daw.window_name = lambda: "baska.flp"
+        try:
+            return real(target, expected)
+        finally:
+            gw.daw.window_name = lambda: "sarki.flp"
+    gw.daw.checkpoint = switch
+    with pytest.raises(Unavailable):
+        planned(gw, TEMPO)()
+    assert b.tempo == 140
+
+
+def test_edit_right_after_copy_blocks_writing(fl):
+    b, gw, _ = fl
+    real = gw.daw.checkpoint
+
+    def dirty(target, expected):
+        out = real(target, expected)
+        b.dirty = True
+        return out
+    gw.daw.checkpoint = dirty
+    with pytest.raises(Unavailable):
+        planned(gw, TEMPO)()
+    assert b.tempo == 140
+
+
+def test_note_edited_during_an_earlier_operation_is_kept(fl):
+    b, gw, _ = fl
+    go = planned(gw, TEMPO, NOTES)
+    after(b, "transport.setTempo", lambda: b.notes[(1, 0)][0].update(midi=58))
+    assert go().status == "restored"
+    assert b.notes[(1, 0)][0]["midi"] == 58 and b.tempo == 140
+
+
+def test_same_target_can_be_written_twice(fl):
+    b, gw, _ = fl
+    second = {**NOTES, "notes": [{**NOTES["notes"][0], "pitch": 45}]}
+    assert planned(gw, NOTES, second)().status == "applied" and b.notes[(1, 0)][0]["midi"] == 45
+
+
+def test_project_switch_between_read_and_import_writes_nothing(fl):
+    b, gw, _ = fl
+    go, real = planned(gw, NOTES), gw.daw._export
+
+    def export(pattern, channel):
+        out = real(pattern, channel)
+        if gw.daw._undo is not None and gw.daw._base:
+            gw.daw.window_name = lambda: "baska.flp"
+        return out
+    gw.daw._export = export
+    with pytest.raises(DawError):
+        gw.daw._base = "x"
+        gw.sync()
+        gw.daw.apply(Proposal.model_validate({"summary": "s", "operations": [NOTES]}).operations[0])
+    assert b.notes[(1, 0)][0]["midi"] == 36 and go
+
+
+def test_unverified_note_write_is_not_undone_over_user_notes(fl):
+    b, gw, _ = fl
+    go, real = planned(gw, NOTES), gw.daw.piano_roll
+    wrote = []
+
+    def roll(actions, **k):
+        if wrote and wrote.pop():
+            b.notes[(1, 0)][0]["midi"] = 77
+            raise RuntimeError("okunamadı")
+        wrote.extend(a["action"] == "import_notes" for a in actions if a["action"] == "import_notes")
+        return real(actions, **k)
+    gw.daw.piano_roll = roll
+    assert go().status == "needs_human" and b.notes[(1, 0)][0]["midi"] == 77
+
+
+def test_tiny_user_edit_is_seen_and_kept(fl):
+    b, gw, _ = fl
+    go = planned(gw, TEMPO, {"type": "set_mixer_volume", "track": 2, "volume_db": -1})
+    after(b, "transport.setTempo", lambda: b.ch[1].update(pan=0.015))
+    assert go().status == "needs_human" and b.ch[1]["pan"] == 0.015

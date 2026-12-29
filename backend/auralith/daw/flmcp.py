@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,10 @@ from .base import DawDisconnected, DawError
 OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
 NOTE_EXTRA = ("velocity", "pan", "release", "fcut", "fres", "color", "pitchofs", "slide", "porta", "muted")
 LOST = re.compile(r"unavailable|status unknown|timed out|no response", re.I)
+NO_FILE = ("Açık projenin dosyası bulunamadı. Projeyi kaydet; yeni kaydedilmişse ya da aynı adda birden çok proje "
+           "varsa Ayarlar'dan proje dosyasının yolunu yaz.")
+UNSAVED = "Projede kaydedilmemiş değişiklik var. FL Studio'da Ctrl+S ile kaydedip yeniden dene."
+READS = {"project.metadata", "mixer.snapshot", "channels.all", "patterns.list"}
 CAPS: dict[str, tuple[Support, str, str]] = {
     "project.read": (PART, "Kanal, mixer ve pattern listesi okunur", "Notalar ve playlist klipleri okunmaz"),
     "tempo.write": (OK, "Geri okunur", ""),
@@ -130,6 +135,7 @@ class FlMcpDaw:
         self._open: str | None = None  # son okunan projenin dosya adı
         self._base: Path | None = None  # _undo'nun geçerli olduğu kopya
         self._lock = threading.RLock()
+        self._probed = (float("-inf"), False)
 
     def close(self) -> None:
         self.client.close()
@@ -137,8 +143,19 @@ class FlMcpDaw:
             self.held.close()
 
     def connected(self) -> bool:
+        """FL 26 betiği boşta çalıştırmayabiliyor: kalp atışı eskiyse MIDI ile uyandırıp yanıt beklenir."""
         try:
-            return bool(self.client.is_connected())
+            if self.client.is_connected():
+                return True
+            at, seen = self._probed
+            if time.monotonic() - at > 5:
+                try:
+                    self.client.call("meta.ping")
+                    seen = True
+                except Exception:  # RPCError
+                    seen = False
+                self._probed = (time.monotonic(), seen)
+            return seen
         except OSError:
             return False
 
@@ -146,6 +163,8 @@ class FlMcpDaw:
         return {n: Capability(support=s, evidence=e, fallback=f) for n, (s, e, f) in CAPS.items()}
 
     def _call(self, action: str, **params: Any) -> Any:
+        if action not in READS:
+            self._same_project()  # kullanıcı iki çağrı arasında proje değiştirmiş olabilir
         try:
             r = self.client.call(action, **params)
         except Exception as e:  # RPCError; paket yokken de içe aktarılabilsin diye ada göre ayrılmaz
@@ -192,7 +211,7 @@ class FlMcpDaw:
             raise DawError("Açık proje doğrulanamadı: tek FL Studio penceresi ve kaydedilmiş, aynı proje açık olmalı.")
 
     # --- yazma ------------------------------------------------------------
-    def apply(self, op: Operation) -> None:
+    def apply(self, op: Operation, notes: str | None = None) -> str | None:
         with self._lock:
             self._same_project()
             match op.type:
@@ -219,12 +238,14 @@ class FlMcpDaw:
                 case "create_pattern":
                     self._call("patterns.rename", index=op.pattern, name=op.name)
                 case "write_notes":
-                    self._write_notes(op.pattern, op.channel, op.notes)
+                    return self._write_notes(op.pattern, op.channel, op.notes, notes)
                 case _:
                     raise DawError(f"Tanınmayan işlem: {op.type}")
+        return None
 
     def _roll(self, pattern: int, channel: int, actions: list[dict]) -> list[dict]:
         """İşlemleri çalıştırır; hedefteki notaların ham durumunu (pan, renk, slide… dahil) döndürür."""
+        self._same_project()
         try:
             r = self.piano_roll(actions, wait_sec=5.0, channel=channel, pattern=pattern, require_target=True,
                                 clear_on_trigger_failure=True, allow_hotkey_fallback=False)
@@ -234,28 +255,48 @@ class FlMcpDaw:
             raise DawError(f"Nota betiği çalışmadı: {r.get('error') or r.get('note') or 'yanıt yok'}")
         return r["state"]["notes"]
 
-    def _write_notes(self, pattern: int, channel: int, notes: list[Note]) -> None:
-        self._replace(pattern, channel, [{"midi": n.pitch, "time_quarters": n.start_beat, "velocity": n.velocity,
-                                          "duration_quarters": n.length_beat} for n in notes])
+    def _write_notes(self, pattern: int, channel: int, notes: list[Note], expect: str | None) -> str:
+        return self._replace(pattern, channel, [{"midi": n.pitch, "time_quarters": n.start_beat, "velocity": n.velocity,
+                                          "duration_quarters": n.length_beat} for n in notes], expect)
 
     def _export(self, pattern: int, channel: int) -> list[dict]:
         return self._roll(pattern, channel, [{"action": "export_only"}])
 
-    def note_digest(self, pattern: int, channel: int) -> tuple[str, int]:
+    def saved_state(self) -> str:
+        with self._lock:
+            snap = self.snapshot()
+            if not snap.path:
+                raise DawError(NO_FILE)
+            if snap.dirty:
+                raise DawError(UNSAVED)
+            st = Path(snap.path).stat()
+            return f"{st.st_mtime_ns}:{st.st_size}"
+
+    def note_digest(self, pattern: int, channel: int) -> str:
         with self._lock:
             self._same_project()
             selected = self._call("project.metadata").get("selected_pattern")
             try:
                 notes = self._export(pattern, channel)
             finally:
-                if selected:
-                    self._call("patterns.select", index=selected)
-            return _digest(notes), len(notes)
+                self._select(selected)
+            return _digest(notes)
 
-    def _replace(self, pattern: int, channel: int, notes: list[dict], remember: bool = True) -> None:
+    def _select(self, pattern: int | None) -> None:
+        """Seçimi geri koyar; yapılamazsa asıl sonucu gizlemez, fark sonraki okumada görülür."""
+        if pattern:
+            try:
+                self._call("patterns.select", index=pattern)
+            except DawError:
+                pass
+
+    def _replace(self, pattern: int, channel: int, notes: list[dict], expect: str | None = None,
+                 remember: bool = True) -> str:
         selected = self._call("project.metadata").get("selected_pattern")
         try:
             old = self._export(pattern, channel)
+            if expect is not None and _digest(old) != expect:
+                raise DawError(f"Pattern {pattern} notaları bu sırada elle değiştirildi; üzerine yazılmadı.")
             entry = [pattern, channel, old, None]
             if remember:
                 self._undo.append(entry)
@@ -276,19 +317,20 @@ class FlMcpDaw:
             wrong = ops.mismatches(rows(notes, keys), rows(actual, keys), "notes[]")
             if wrong:
                 raise DawError("Notalar beklendiği gibi yazılmadı: " + "; ".join(wrong[:3]))
+            return entry[3]
         finally:
-            if selected:  # seçim değişirse boş pattern listeden düşer ve elle değişiklik sanılır
-                self._call("patterns.select", index=selected)
+            self._select(selected)  # seçim değişirse boş pattern listeden düşer ve elle değişiklik sanılır
 
     # --- kontrol noktası ----------------------------------------------------
-    def checkpoint(self, target: Path) -> Path:
+    def checkpoint(self, target: Path, expected: Snapshot) -> Path:
         with self._lock:
             snap = self.snapshot()
             if not snap.path:
-                raise DawError("Açık projenin dosyası bulunamadı. Projeyi bir çalışma kopyası olarak kaydet; "
-                               "aynı adda birden çok proje varsa ayarlardan dosyayı seç.")
+                raise DawError(NO_FILE)
             if snap.dirty:
-                raise DawError("Projede kaydedilmemiş değişiklik var. FL Studio'da Ctrl+S ile kaydedip yeniden dene.")
+                raise DawError(UNSAVED)
+            if snap.path != expected.path or ops.mismatches(expected, snap, exact=True):
+                raise DawError("Proje değişti ya da başka bir proje açıldı.")
             src = Path(snap.path)
             before = src.stat()
             out = target / src.name
@@ -317,15 +359,17 @@ class FlMcpDaw:
             now = self.snapshot()
             if self._open != checkpoint.name:
                 raise DawError(f"FL Studio'da başka bir proje açık. Kopya: {checkpoint}")
-            changed = ops.mismatches(expected, now) if expected else []
+            changed = ops.mismatches(expected, now, exact=True) if expected else []
             if changed:
                 raise DawError("Proje bu sırada elle değiştirildi; geri alma yapılmadı: " + "; ".join(changed[:3]))
             if len(now.channels) != len(want.channels) or len(now.mixer) != len(want.mixer):
                 raise DawError(f"Kanal ya da mixer sayısı değişmiş. Kopyayı FL Studio'da aç: {checkpoint}")
             for pattern, channel, notes, written in reversed(self._undo[:]):
-                if written and _digest(self._export(pattern, channel)) != written:
-                    raise DawError(f"Pattern {pattern} notaları bu sırada elle değiştirildi; geri alma yapılmadı.")
-                self._replace(pattern, channel, notes, remember=False)
+                live = _digest(self._export(pattern, channel))
+                if live != _digest(notes):
+                    if live != written:  # yazdığımız doğrulanamadıysa da kullanıcının notası olabilir
+                        raise DawError(f"Pattern {pattern} notaları bizim yazdığımız gibi değil; geri alma yapılmadı.")
+                    self._replace(pattern, channel, notes, expect=written, remember=False)
                 self._undo.pop()
             if now.tempo_bpm != want.tempo_bpm:
                 self._call("transport.setTempo", bpm=want.tempo_bpm)

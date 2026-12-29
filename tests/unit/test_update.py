@@ -122,3 +122,79 @@ def test_ignored_local_file_is_not_overwritten(repos):
         install(up, me)
     assert (me / "yeni.txt").read_text() == "benim gizli dosyam"
     assert "bir" in (me / "a.txt").read_text(encoding="utf-8") and git(me, "status", "--porcelain") == ""
+
+
+# --- ikinci inceleme (2026-12-30) ---
+def test_staged_content_missing_from_worktree_stops_update(repos):
+    up, me = repos
+    (me / "a.txt").write_text(BASE + "yalnız hazırlanan", encoding="utf-8")
+    git(me, "add", "a.txt")
+    (me / "a.txt").write_text(BASE, encoding="utf-8")
+    with pytest.raises(update.UpdateError, match="staged"):
+        install(up, me)
+    assert "yalnız hazırlanan" in git(me, "show", ":a.txt")
+
+
+def test_edit_made_during_failed_install_survives_return(repos):
+    up, me = repos
+    head, calls = git(me, "rev-parse", "HEAD"), []
+
+    def sync(_):
+        calls.append(1)
+        if len(calls) == 1:
+            f = me / "a.txt"
+            f.write_text(f.read_text(encoding="utf-8").replace("beş", "BENİM"), encoding="utf-8")
+            raise update.UpdateError("ağ yok.")
+    with pytest.raises(update.UpdateError, match="Eski sürüme dönüldü"):
+        install(up, me, sync)
+    assert (me / "a.txt").read_text(encoding="utf-8") == BASE.replace("beş", "BENİM")
+    assert git(me, "rev-parse", "HEAD") == head and not (me / "yeni.txt").exists()
+
+
+def test_failed_switch_puts_back_only_our_files(repos, monkeypatch):
+    up, me = repos
+    head, real = git(me, "rev-parse", "HEAD"), update.Repo.run
+
+    def run(self, *args, **k):
+        if args[:2] == ("update-ref", "-m"):
+            (me / "yeni.txt").write_text("kullanıcı düzenledi", encoding="utf-8")
+            raise update.GitTimeout("yanıt yok")
+        return real(self, *args, **k)
+    monkeypatch.setattr(update.Repo, "run", run)
+    with pytest.raises(update.UpdateError):
+        install(up, me)
+    assert git(me, "rev-parse", "HEAD") == head
+    assert (me / "a.txt").read_text(encoding="utf-8") == BASE and (me / "silinecek.txt").exists()
+    assert (me / "yeni.txt").read_text(encoding="utf-8") == "kullanıcı düzenledi"
+
+
+@pytest.mark.parametrize("opens", [True, False])
+def test_success_is_recorded_only_after_the_service_answers(tmp_path, opens):
+    (tmp_path / "auralith.db").write_text("eski")
+    started, undone = [], []
+
+    class Service:
+        def poll(self):
+            return 0
+
+    def start(home, restart):
+        started.append(restart)
+        if len(started) == 1:
+            (tmp_path / "auralith.db").write_text("yeni şema")
+        return Service()
+
+    def back_out(why, change):
+        undone.append(change)
+        return why + " Eski sürüme dönüldü."
+    r = update.update_and_restart(tmp_path, "v9.0.0", ["--no-open"], update.lock(tmp_path), install=lambda t: "değişiklik",
+                                  back_out=back_out, start=start, ready=lambda *a: opens)
+    assert r["ok"] is opens and update.read_state(tmp_path)["result"]["ok"] is opens
+    assert len(started) == (1 if opens else 2) and undone == ([] if opens else ["değişiklik"])
+    assert (tmp_path / "auralith.db").read_text() == ("yeni şema" if opens else "eski")
+
+
+def test_relative_home_becomes_absolute(tmp_path, monkeypatch):
+    from auralith.core.config import data_dir
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AURALITH_HOME", "veri")
+    assert data_dir() == tmp_path / "veri"

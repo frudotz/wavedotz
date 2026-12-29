@@ -2,8 +2,9 @@
 
 import pytest
 
+from auralith import locking
 from auralith.core.config import Config
-from auralith.locking import lock
+from auralith.core.errors import Conflict
 from auralith.providers.fake import FakeProvider
 from auralith.services import Services, make_daw
 from auralith.storage import maintenance
@@ -48,8 +49,9 @@ def test_project_file_setting_reaches_the_adapter(studio, tmp_path):
 
 
 def test_only_one_service_may_drive_fl_studio(tmp_path, monkeypatch):
-    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
-    held = lock(tmp_path, "auralith-fl-yazar.lock")
+    monkeypatch.setattr(locking, "FL_WRITER", "Local\\auralith-test")
+    held = locking.fl_writer()
+    monkeypatch.setenv("TEMP", str(tmp_path))  # klasörler farklı olsa da kilit aynıdır
     with pytest.raises(RuntimeError, match="başka bir Auralith"):
         make_daw(Config.model_validate({"daw": {"adapter": "flmcp"}}), tmp_path)
     held.close()
@@ -61,11 +63,12 @@ def test_hidden_or_out_of_scope_preference_is_not_sent(studio):
     pid = st.http.post("/v1/feedback", json={"revision_id": rev, "decision": "revise", "genre": "trap",
                                              "target": "master", "comment": "Bas dolgun"}).json()["candidate"]["id"]
     st.http.post(f"/v1/memory/preferences/{pid}/review", json={"decision": "confirm"})
-    assert pid in {h.note_id for h in st.s.recall("trap beat yap")}
-    assert pid not in {h.note_id for h in st.s.recall("tempo kaç")}
+    assert pid in {h.note_id for h in st.s.recall("trap master yap")}
+    for other in ("tempo kaç", "rock master", "Bas dolgun olsun"):  # doğrudan ya da aramayla
+        assert pid not in {h.note_id for h in st.s.recall(other)}
     [f] = (st.s.vault.root / "07-Preferences/Confirmed").glob("*.md")
     f.write_text(f.read_text(encoding="utf-8").replace("---\n", "---\nai_access: false\n", 1), encoding="utf-8")
-    assert pid not in {h.note_id for h in st.s.recall("trap beat yap")}
+    assert pid not in {h.note_id for h in st.s.recall("trap master yap")}
 
 
 def test_delete_keeps_edited_feedback_note(studio):
@@ -156,3 +159,96 @@ def test_run_reports_its_own_result_revision(studio):
     st.s.daw.state.channels[0].name = "elle"
     st.http.post("/v1/projects/sync", json={})
     assert st.http.get(f"/v1/runs/{run['id']}").json()["result_revision_id"] == run["result_revision_id"]
+
+
+# --- ikinci inceleme (2026-12-30) ---
+def test_cancel_before_the_worker_starts_is_not_lost(studio):
+    st = studio(TEMPO)
+    e = st.s.engine
+    real = e._spawn
+
+    def spawn(rid, work):
+        e.cancel(rid)
+        real(rid, work)
+    e._spawn = spawn
+    assert st.run()["status"] == "cancelled" and not st.model.prompts
+
+
+def test_update_and_new_run_exclude_each_other(studio, monkeypatch):
+    from auralith import services, update
+    st, spawned = studio(TEMPO), []
+    monkeypatch.setattr(update, "unsupported", lambda: "")
+    monkeypatch.setattr(update, "available", lambda state: "v9.9.9")
+    monkeypatch.setattr(services.update, "spawn", lambda *a: spawned.append(a))
+    real = st.s.gateway.sync
+
+    def sync():
+        out = real()
+        st.s.install_update()
+        return out
+    st.s.gateway.sync = sync
+    assert st.http.post("/v1/runs", json={"prompt": "x"}).status_code == 409
+    with pytest.raises(Conflict):
+        st.s.install_update()
+    assert len(spawned) == 1 and not st.s.store.active_run()
+
+
+def test_remaining_time_survives_restart(studio):
+    st = studio(TEMPO)
+    run = st.run(budget={"max_seconds": 5})
+    with st.s.db.tx() as c:
+        assert c.execute("SELECT seconds_left FROM runs").fetchone()[0] <= 5
+        c.execute("UPDATE runs SET seconds_left=0")
+    run = st.decide(run)
+    assert run["status"] == "awaiting_human" and st.s.daw.writes == 0
+
+
+def test_silent_render_without_a_fix_needs_human(studio):
+    st = studio(MUTE, {"summary": "Bence iyi", "operations": []})
+    run = st.run("Master düzelt", mode="autonomous")
+    assert run["status"] == "awaiting_human" and "Düzelmeyen" in run["summary"]
+
+
+def test_stale_index_rows_are_rebuilt_at_start(studio):
+    st = studio()
+    note = st.s.vault.root / "02-MusicKnowledge/n.md"
+    note.write_text("---\nstatus: confirmed\n---\nkaranlık akor", encoding="utf-8")
+    st.s.index.reindex()
+    with st.s.db.tx() as c:
+        c.execute("UPDATE memory_docs SET status='confirmed'")
+    assert not any(h.status == "confirmed" for h in st.s.recall("karanlık akor"))
+    st.s.start()
+    assert [h.status for h in st.s.index.search("karanlık akor")] == ["note"]
+
+
+def test_open_feedback_note_stops_delete(studio, monkeypatch):
+    st = studio()
+    p = st.http.post("/v1/projects/sync", json={}).json()
+    st.http.post(f"/v1/revisions/{p['active_revision_id']}/render", json={})
+    fid = st.http.post("/v1/feedback", json={"revision_id": p["active_revision_id"], "decision": "revise",
+                                             "comment": "x"}).json()["id"]
+    real = maintenance.os.rename
+
+    def busy(a, b):
+        if str(a).endswith(f"{fid}.md"):
+            raise PermissionError("açık")
+        real(a, b)
+    with monkeypatch.context() as m:
+        m.setattr(maintenance.os, "rename", busy)
+        assert st.http.post(f"/v1/projects/{p['id']}/delete", json={"confirm": True}).status_code == 409
+    [a] = st.http.get("/v1/artifacts", params={"project_id": p["id"]}).json()
+    assert st.s.store.artifact_path(a["id"]).is_file() and (st.s.vault.root / "06-Feedback" / f"{fid}.md").is_file()
+
+
+def test_backup_with_empty_custom_vault_does_not_point_back(studio, tmp_path):
+    st = studio()
+    cfg = st.http.get("/v1/config").json()
+    cfg["vault_path"] = str(tmp_path / "ozel")
+    st.http.put("/v1/config", json=cfg)
+    for f in (tmp_path / "ozel").rglob("*.md"):
+        f.unlink()
+    archive, home = st.s.backup(), tmp_path / "yeni"
+    home.mkdir()
+    maintenance.restore(home, archive)
+    from auralith.core import config
+    assert config.load(home).vault_path is None

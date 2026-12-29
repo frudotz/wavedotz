@@ -81,7 +81,7 @@ def restore(home: Path, archive: Path) -> Path:
             z.extractall(new)
         _check(new)
         config = cfg.load(new)
-        if config.vault_path and (new / VAULT).is_dir():
+        if config.vault_path:
             # Özel klasördeki güncel notlara dokunma; yedekteki notlar veri klasöründen açılır.
             config.vault_path = None
             cfg.save(new, config)
@@ -145,6 +145,26 @@ def delete_project(store: Store, vault: Path, pid: str) -> dict:
     ours, edited = _notes(store, vault, pid)
     folder = store.home / "artifacts" / pid
     trash = folder.with_name(f".silinen-{pid}-{new_id('x')[-4:]}")
+    moved: list[tuple[Path, Path]] = []
+    try:
+        _delete(store, pid, [(folder, trash)] * folder.is_dir()
+                + [(f, f.with_name(f".{f.name}.silinen")) for f in ours], moved)
+    except BaseException as e:
+        for a, b in reversed(moved):
+            os.rename(b, a)
+        if isinstance(e, OSError):
+            raise Conflict("Projenin bir dosyası kullanımda; hiçbir şey silinmedi. Çalan kaydı ya da açık notu "
+                           "kapatıp yeniden dene.") from e
+        raise
+    shutil.rmtree(trash, ignore_errors=True)
+    for _, b in moved:
+        if b != trash:
+            b.unlink(missing_ok=True)
+    return {**usage, "notes_kept": len(edited)}
+
+
+def _delete(store: Store, pid: str, files: list[tuple[Path, Path]], moved: list[tuple[Path, Path]]) -> None:
+    """Kayıtlar ve dosyalar birlikte gitsin: biri taşınamazsa hiçbiri silinmez."""
     with store.db.tx() as c:
         if c.execute("SELECT 1 FROM runs WHERE project_id=? AND status IN ('queued','running','awaiting_approval')",
                      (pid,)).fetchone():
@@ -160,13 +180,6 @@ def delete_project(store: Store, vault: Path, pid: str) -> dict:
                     "UPDATE revisions SET parent_id=NULL WHERE project_id=?",
                     "DELETE FROM revisions WHERE project_id=?", "DELETE FROM projects WHERE id=?"):
             c.execute(sql, (pid,))
-        if folder.is_dir():  # kayıtlar ve dosyalar birlikte gitsin: taşınamazsa hiçbiri silinmez
-            try:
-                os.rename(folder, trash)
-            except OSError as e:
-                raise Conflict("Projenin bir dosyası kullanımda; hiçbir şey silinmedi. Çalan kaydı kapatıp "
-                               "yeniden dene.") from e
-    shutil.rmtree(trash, ignore_errors=True)
-    for f in ours:
-        f.unlink(missing_ok=True)
-    return {**usage, "notes_kept": len(edited)}
+        for a, b in files:
+            os.rename(a, b)
+            moved.append((a, b))
