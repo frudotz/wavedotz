@@ -19,6 +19,7 @@ import {
   createRevisionsController,
   createSettingsController,
   createSheetManager,
+  formatVersionTag,
 } from "./sheets.js";
 import { streamRunEvents } from "./sse.js";
 
@@ -28,8 +29,11 @@ const EXAMPLES = [
   "Seçili pattern için 4 barlık bas hattı yaz",
 ];
 
+const SEEN_UPDATE_RESULT_KEY = "auralith.updateResultSeenAt";
+
 const state = {
   booting: true,
+  installingUpdate: false,
   protocolMismatch: null,
   offline: false,
   health: null,
@@ -38,6 +42,7 @@ const state = {
   providers: [],
   capabilities: null,
   config: null,
+  updateInfo: null,
   selectedMode: "collaborative",
   selectedProvider: "",
   activeRunId: null,
@@ -72,6 +77,105 @@ function setAlert(message, { offline = false, retry = false } = {}) {
   bar.hidden = false;
   textEl.textContent = message;
   retryBtn.hidden = !retry;
+}
+
+function isNewerUpdateResult(result) {
+  if (!result || !result.at) return false;
+  let seen = "";
+  try {
+    seen = localStorage.getItem(SEEN_UPDATE_RESULT_KEY) || "";
+  } catch {
+    return true;
+  }
+  if (!seen) return true;
+  const curMs = Date.parse(result.at);
+  const seenMs = Date.parse(seen);
+  if (Number.isFinite(curMs) && Number.isFinite(seenMs)) {
+    return curMs > seenMs;
+  }
+  return result.at !== seen;
+}
+
+function markUpdateResultSeen(at) {
+  if (!at) return;
+  try {
+    localStorage.setItem(SEEN_UPDATE_RESULT_KEY, at);
+  } catch {
+    // Ignore storage quota/privacy blocks
+  }
+}
+
+function renderUpdateBanners(info, { checkResultOnce = false } = {}) {
+  state.updateInfo = info || null;
+
+  // Quiet "vX hazır" link opening Settings when available is true
+  const availBar = $("updateAvailBar");
+  if (info?.available && info?.latest) {
+    availBar.hidden = false;
+    availBar.replaceChildren(
+      btn(
+        `${formatVersionTag(info.latest)} hazır`,
+        () => {
+          sheetManager.open("settings", $("settingsBtn"));
+          requestAnimationFrame(() => {
+            $("settingsVersionCard")?.scrollIntoView({ block: "nearest" });
+          });
+        },
+        "btn-link-quiet",
+      ),
+    );
+  } else {
+    availBar.hidden = true;
+    availBar.replaceChildren();
+  }
+
+  // On panel load, show unseen update result once as a dismissible top line
+  if (checkResultOnce && isNewerUpdateResult(info?.result)) {
+    const res = info.result;
+    markUpdateResultSeen(res.at);
+    const bar = $("updateResultBanner");
+    bar.className = res.ok === false ? "banner banner-error" : "banner banner-info";
+    bar.setAttribute("role", res.ok === false ? "alert" : "status");
+    bar.hidden = false;
+    bar.replaceChildren(
+      el("span", "", res.message || ""),
+      btn(
+        "Kapat",
+        () => {
+          bar.hidden = true;
+          bar.replaceChildren();
+        },
+        "btn-secondary btn-compact",
+        { "aria-label": "Güncelleme bildirimini kapat" },
+      ),
+    );
+  }
+}
+
+function enterUpdatingState(installRes) {
+  state.installingUpdate = true;
+  stopActiveStream();
+  sheetManager.close({ restoreFocus: false });
+  setAlert("");
+  const overlay = $("updatingOverlay");
+  overlay.hidden = false;
+  const card = el("div", "updating-card");
+  card.append(
+    el(
+      "p",
+      "updating-msg",
+      "Güncelleniyor. Auralith yeni sekmede açılacak, bu sekmeyi kapatabilirsin.",
+    ),
+  );
+  if (installRes?.backup) {
+    const backupLine = el("p", "dim small selectable-msg");
+    backupLine.append(
+      document.createTextNode("Yedek konumu: "),
+      el("code", "", String(installRes.backup)),
+    );
+    card.append(backupLine);
+  }
+  overlay.replaceChildren(card);
 }
 
 function updateProtocolBanner() {
@@ -673,6 +777,16 @@ async function handleSendOrStop(ev) {
   }
 }
 
+// Sunucu CLI durumlarını arka planda denetler; ilk yanıtta henüz bilinmezler.
+async function refreshPendingProviders() {
+  for (let i = 0; i < 10 && state.providers.some((p) => p.installed == null); i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const st = await api.status().catch(() => null);
+    if (Array.isArray(st?.providers)) state.providers = st.providers;
+  }
+  updateProviderControl();
+}
+
 async function bootstrap() {
   state.booting = true;
   state.protocolMismatch = null;
@@ -695,10 +809,11 @@ async function bootstrap() {
       return;
     }
 
-    const [status, caps, config] = await Promise.all([
+    const [status, caps, config, updateInfo] = await Promise.all([
       api.status(),
       api.capabilities().catch(() => null),
       api.getConfig().catch(() => null),
+      api.getUpdateStatus().catch(() => null),
     ]);
 
     state.bridge = status?.bridge || state.bridge;
@@ -712,6 +827,10 @@ async function bootstrap() {
         state.selectedMode = config.execution.default_mode;
       }
     }
+    if (updateInfo) {
+      settingsCtrl.setUpdateInfo(updateInfo);
+      renderUpdateBanners(updateInfo, { checkResultOnce: true });
+    }
 
     state.booting = false;
     updateHeader();
@@ -719,9 +838,12 @@ async function bootstrap() {
 
     if (state.project) {
       await loadProjectHistory(state.project);
+    } else if (state.bridge.connected) {
+      await syncActiveProject();
     } else {
       renderLog();
     }
+    refreshPendingProviders();
 
     // Restore active run from /v1/status if present
     if (status?.active_run) {
@@ -788,6 +910,8 @@ const settingsCtrl = createSettingsController({
     updateComposerState();
   },
   onLoginProvider: loginProvider,
+  onUpdateStatusChanged: (info) => renderUpdateBanners(info, { checkResultOnce: false }),
+  onUpdateInstalling: (res) => enterUpdatingState(res),
   onProjectDeleted: async () => {
     sheetManager.close({ restoreFocus: false });
     stopActiveStream();
@@ -861,10 +985,11 @@ $("promptInput").addEventListener("keydown", (ev) => {
 });
 
 window.addEventListener("online", () => {
-  if (state.offline) bootstrap();
+  if (state.offline && !state.installingUpdate) bootstrap();
 });
 
 window.addEventListener("offline", () => {
+  if (state.installingUpdate) return;
   setAlert("Çevrimdışı görünüyorsunuz. Bağlantı geri geldiğinde yeniden deneyin.", {
     offline: true,
     retry: true,

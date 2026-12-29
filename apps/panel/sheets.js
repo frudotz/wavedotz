@@ -23,11 +23,9 @@ const SEVERITY_LABELS = {
 };
 
 const CONFIG_ROLES = [
-  { key: "router", label: "Yönlendirici" },
   { key: "producer", label: "Prodüktör" },
   { key: "mix_engineer", label: "Miksaj mühendisi" },
   { key: "critic", label: "Eleştirmen" },
-  { key: "curator", label: "Küratör" },
 ];
 
 const ADAPTER_OPTIONS = [
@@ -1712,17 +1710,31 @@ export function createMemoryController({ section, onOpenSettings, onClose }) {
  * Settings Sheet (Requirement 10)
  * Loads and saves the entire Config object without dropping unknown-to-UI fields.
  */
+export function formatVersionTag(ver) {
+  if (!ver) return "";
+  const s = String(ver).trim();
+  return s.startsWith("v") ? s : `v${s}`;
+}
+
 export function createSettingsController({
   section,
   getState,
   onConfigSaved,
   onLoginProvider,
   onProjectDeleted,
+  onUpdateStatusChanged,
+  onUpdateInstalling,
   onClose,
 }) {
   let rawConfig = null;
   let draftConfig = null;
   let usage = [];
+  let updateInfo = null;
+  let updateCheckBusy = false;
+  let updateInstallConfirm = false;
+  let updateInstallBusy = false;
+  let updateError = "";
+  let updateToggleBusy = false;
   let loading = false;
   let saving = false;
   let error = "";
@@ -1754,7 +1766,67 @@ export function createSettingsController({
       copy.privacy.allowed_asset_roots = [];
     }
     copy.daw = copy.daw || { adapter: "fake", project_file: null };
+    copy.updates = copy.updates || { check: true, auto_install: false };
+    copy.updates.check = copy.updates.check !== false;
+    copy.updates.auto_install = Boolean(copy.updates.auto_install);
     draftConfig = copy;
+  }
+
+  async function saveUpdateToggle(key, value) {
+    if (!rawConfig || !draftConfig) return;
+    draftConfig.updates = draftConfig.updates || { check: true, auto_install: false };
+    draftConfig.updates[key] = value;
+
+    const payload = structuredClone(rawConfig);
+    payload.updates = { ...(payload.updates || { check: true, auto_install: false }), [key]: value };
+    updateToggleBusy = true;
+    updateError = "";
+    render();
+    try {
+      const updated = await api.saveConfig(payload);
+      rawConfig = updated;
+      if (updated?.updates) {
+        draftConfig.updates = { ...updated.updates };
+      }
+      if (onConfigSaved) await onConfigSaved(updated);
+    } catch (err) {
+      updateError = err.message || "Güncelleme ayarı kaydedilemedi.";
+      draftConfig.updates[key] = Boolean(rawConfig.updates?.[key]);
+    } finally {
+      updateToggleBusy = false;
+      render();
+    }
+  }
+
+  async function handleCheckUpdate() {
+    updateCheckBusy = true;
+    updateError = "";
+    updateInstallConfirm = false;
+    render();
+    try {
+      const res = await api.checkUpdate();
+      updateInfo = res;
+      if (onUpdateStatusChanged) onUpdateStatusChanged(res);
+    } catch (err) {
+      updateError = err.message || "Güncelleme denetlenemedi.";
+    } finally {
+      updateCheckBusy = false;
+      render();
+    }
+  }
+
+  async function handleInstallUpdate() {
+    updateInstallBusy = true;
+    updateError = "";
+    render();
+    try {
+      const res = await api.installUpdate();
+      if (onUpdateInstalling) onUpdateInstalling(res);
+    } catch (err) {
+      updateError = err.message || "Güncelleme başlatılamadı.";
+      updateInstallBusy = false;
+      render();
+    }
   }
 
   async function handleBackup() {
@@ -1812,15 +1884,22 @@ export function createSettingsController({
     savedNotice = "";
     deletePreview = null;
     deleteError = "";
+    updateInstallConfirm = false;
+    updateError = "";
     render();
     try {
-      const [cfg, usageList] = await Promise.all([
+      const [cfg, usageList, upd] = await Promise.all([
         api.getConfig(),
         api.getUsage().catch(() => []),
+        api.getUpdateStatus().catch(() => updateInfo),
       ]);
       rawConfig = cfg;
       resetDraft(cfg);
       usage = Array.isArray(usageList) ? usageList : [];
+      if (upd) {
+        updateInfo = upd;
+        if (onUpdateStatusChanged) onUpdateStatusChanged(upd);
+      }
     } catch (err) {
       error = err.message || "Ayarlar yüklenemedi.";
     } finally {
@@ -1844,7 +1923,7 @@ export function createSettingsController({
   }
 
   function render() {
-    const { providers, project } = getState();
+    const { providers, project, health } = getState();
     section.replaceChildren();
     const { head } = buildSheetHeader(
       "Ayarlar",
@@ -1870,11 +1949,16 @@ export function createSettingsController({
       provBlock.append(el("h3", "card-title", "Sağlayıcılar"));
       for (const p of providers) {
         const row = el("div", "prov-row");
-        const statusText = !p.installed
-          ? "Kurulu değil"
-          : p.signed_in
-            ? "Giriş yapılmış"
-            : "Giriş yapılmamış";
+        const statusText =
+          p.installed == null
+            ? "Denetleniyor…"
+            : !p.installed
+              ? "Kurulu değil"
+              : p.signed_in == null
+                ? "Giriş durumu bilinmiyor"
+                : p.signed_in
+                  ? "Giriş yapılmış"
+                  : "Giriş yapılmamış";
         const info = el("div", "prov-info");
         info.append(
           el("span", "", p.label || p.id),
@@ -2093,24 +2177,12 @@ export function createSettingsController({
       el("span", "dim small", "Dışa aktarılan WAV dosyalarının okunmasına izin verilen klasörler."),
     );
 
-    const checkRow = el("label", "checkbox-row");
-    const checkbox = el("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = Boolean(draft.privacy.cloud_audio);
-    checkbox.disabled = saving;
-    checkbox.addEventListener("change", () => {
-      draft.privacy.cloud_audio = checkbox.checked;
-    });
-    checkRow.append(
-      checkbox,
-      el("span", "", "Ses dosyalarının bulut sağlayıcılara gönderilmesine izin ver"),
-    );
     const explain = el(
       "p",
       "dim small",
-      "Varsayılan olarak kapalıdır. Açıldığında render edilen WAV dosyaları veya ses kesitleri analiz için dış model sağlayıcılarına gönderilebilir. Kapalıyken yalnızca yerel ses ölçümleri ve proje metni paylaşılır.",
+      "Ses dosyaları buluta gönderilmez. Modele isteğin, proje özeti, yerel ölçümler ve ilgili notlar gider.",
     );
-    privacyCard.append(rootsWrap, checkRow, explain);
+    privacyCard.append(rootsWrap, explain);
     form.append(privacyCard);
 
     // Submit
@@ -2147,9 +2219,9 @@ export function createSettingsController({
 
     // Backup card
     const backupCard = el("div", "card");
-    backupCard.append(el("h3", "card-title", "Veritabanı yedeği"));
+    backupCard.append(el("h3", "card-title", "Yedek"));
     backupCard.append(
-      el("p", "dim small", "Proje revizyonlarını ve hafıza veritabanını tek bir dosyaya yedekler."),
+      el("p", "dim small", "Kayıtları, ayarları ve notları tek dosyaya yedekler. Ses kayıtları ve .flp kopyaları girmez."),
     );
     const backupRow = el("div", "row");
     backupRow.append(
@@ -2189,6 +2261,9 @@ export function createSettingsController({
       usageCard.append(ul);
       section.append(usageCard);
     }
+
+    // Version & updates section (directly above delete-project block)
+    section.append(renderVersionCard(draft, health));
 
     // Delete active project records (two-step confirm)
     if (project) {
@@ -2260,6 +2335,137 @@ export function createSettingsController({
     section.append(renderCreditsSection());
   }
 
+  function renderVersionCard(draft, health) {
+    const card = el("div", "card");
+    card.id = "settingsVersionCard";
+    card.append(el("h3", "card-title", "Sürüm"));
+
+    const currentVer = updateInfo?.current || health?.version || "";
+    const metaParts = [];
+    if (currentVer) metaParts.push(`Mevcut sürüm: ${formatVersionTag(currentVer)}`);
+    metaParts.push(
+      updateInfo?.checked_at
+        ? `Son denetim: ${formatTime(updateInfo.checked_at)}`
+        : "Son denetim: henüz yapılmadı",
+    );
+    card.append(el("p", "dim small version-meta", metaParts.join(" · ")));
+
+    const actionRow = el("div", "row");
+    actionRow.append(
+      btn(
+        updateCheckBusy ? "Denetleniyor…" : "Güncellemeleri denetle",
+        handleCheckUpdate,
+        "btn-secondary",
+        { disabled: updateCheckBusy || updateInstallBusy },
+      ),
+    );
+    card.append(actionRow);
+
+    const unsupported = (updateInfo?.unsupported || "").trim();
+    if (updateInfo?.available && updateInfo?.latest) {
+      const availRow = el("div", "row version-avail");
+      availRow.append(
+        el("strong", "small", `Yeni sürüm: ${formatVersionTag(updateInfo.latest)}`),
+      );
+      if (!unsupported && !updateInstallConfirm) {
+        availRow.append(
+          btn(
+            "Güncelle",
+            () => {
+              updateInstallConfirm = true;
+              updateError = "";
+              render();
+            },
+            "btn-primary",
+            { disabled: updateInstallBusy || updateCheckBusy },
+          ),
+        );
+      }
+      card.append(availRow);
+    }
+
+    if (unsupported) {
+      card.append(el("p", "dim small version-meta", unsupported));
+    }
+
+    if (updateInstallConfirm && !unsupported) {
+      const confirmBox = el("div", "confirm-box");
+      confirmBox.setAttribute("role", "region");
+      confirmBox.setAttribute("aria-label", "Güncelleme onayı");
+      confirmBox.append(
+        el(
+          "p",
+          "small",
+          "Kayıtların, ayarların ve notların yedeklenir ve değişmez. Programda yaptığın yerel değişiklikler yeni sürümle birleştirilir; çakışma olursa güncelleme yapılmaz. Auralith kapanıp yeni sekmede açılır.",
+        ),
+      );
+      const confirmRow = el("div", "row");
+      confirmRow.append(
+        btn(
+          updateInstallBusy ? "Güncelleniyor…" : "Güncellemeyi başlat",
+          handleInstallUpdate,
+          "btn-primary",
+          { disabled: updateInstallBusy },
+        ),
+        btn(
+          "Vazgeç",
+          () => {
+            updateInstallConfirm = false;
+            render();
+          },
+          "btn-secondary",
+          { disabled: updateInstallBusy },
+        ),
+      );
+      confirmBox.append(confirmRow);
+      card.append(confirmBox);
+    }
+
+    if (updateInfo?.result) {
+      const res = updateInfo.result;
+      const resEl = el("div", res.ok === false ? "inline-error" : "inline-good");
+      resEl.setAttribute("role", res.ok === false ? "alert" : "status");
+      const timeStr = res.at ? ` (${formatTime(res.at)})` : "";
+      resEl.textContent = `${res.message || ""}${timeStr}`;
+      card.append(resEl);
+    }
+
+    if (updateError) {
+      const errEl = el("p", "inline-error", updateError);
+      errEl.setAttribute("role", "alert");
+      card.append(errEl);
+    }
+
+    const checkRow = el("label", "checkbox-row");
+    const checkInput = el("input");
+    checkInput.type = "checkbox";
+    checkInput.checked = draft.updates.check !== false;
+    checkInput.disabled = saving || updateToggleBusy || updateInstallBusy;
+    checkInput.addEventListener("change", () => {
+      saveUpdateToggle("check", checkInput.checked);
+    });
+    checkRow.append(
+      checkInput,
+      el("span", "small", "Günde bir kez GitHub'dan yeni sürüm var mı diye sor"),
+    );
+
+    const autoRow = el("label", "checkbox-row");
+    const autoInput = el("input");
+    autoInput.type = "checkbox";
+    autoInput.checked = Boolean(draft.updates.auto_install);
+    autoInput.disabled = saving || updateToggleBusy || updateInstallBusy;
+    autoInput.addEventListener("change", () => {
+      saveUpdateToggle("auto_install", autoInput.checked);
+    });
+    autoRow.append(
+      autoInput,
+      el("span", "small", "Yeni sürümü açılışta kendiliğinden kur"),
+    );
+
+    card.append(checkRow, autoRow);
+    return card;
+  }
+
   function externalLink(text, url) {
     const a = el("a", "credit-link", text);
     a.href = url;
@@ -2318,6 +2524,9 @@ export function createSettingsController({
     setConfig: (cfg) => {
       rawConfig = cfg;
       resetDraft(cfg);
+    },
+    setUpdateInfo: (info) => {
+      updateInfo = info;
     },
   };
 }
