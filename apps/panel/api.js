@@ -194,6 +194,10 @@ export const api = {
     }),
   getConfig: () => request("/v1/config"),
   saveConfig: (config) => request("/v1/config", { method: "PUT", body: config }),
+  getUpdateStatus: () => request("/v1/update"),
+  checkUpdate: () => request("/v1/update/check", { method: "POST", body: {} }),
+  installUpdate: () =>
+    request("/v1/update/install", { method: "POST", body: { confirm: true } }),
   loginProvider: (providerId) =>
     request(`/v1/providers/${encodeURIComponent(providerId)}/login`, {
       method: "POST",
