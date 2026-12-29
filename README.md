@@ -2,4 +2,52 @@
 
 # auralith
 
-Created in [T3 Code](https://t3.codes).
+FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini yazarsın, model bir değişiklik planı önerir, Auralith planı denetler, onayını alır, uygular ve sonucu FL Studio'dan geri okuyarak doğrular.
+
+- Model FL Studio'ya doğrudan yazamaz. Yalnız tanımlı işlemlerden oluşan bir plan önerir.
+- Her değişiklikten önce projenin kopyası alınır. Kaynak `.flp` dosyanın üzerine yazılmaz.
+- Ses ölçümü ve mastering bilgisayarında yapılır, ses dosyası buluta gitmez.
+- Geri bildirimlerin Obsidian'da açılabilen notlara yazılır. Sen onaylamadan kalıcı kurala dönüşmez.
+
+## Durum
+
+Çekirdek, panel, ses ölçümü ve hafıza bellek içi deneme DAW'ı ile test edildi. **Gerçek FL Studio ile henüz doğrulanmadı.** Ayrıntı: [Faz 0 raporu](docs/FAZ-RAPORU.md).
+
+## Kurulum
+
+Windows 11, [uv](https://docs.astral.sh/uv/) ve en az bir model aracı (Antigravity, Codex veya Claude Code) gerekir.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+Başlat menüsünden **Auralith** ile aç. İlk açılışta deneme DAW'ı kullanılır, FL Studio'ya dokunulmaz. Gerçek bağlantı için: [FL Studio kurulumu](docs/setup/fl-studio.md). Kullanım: [kılavuz](docs/setup/kullanim.md). Kaldırma: `scripts\uninstall.ps1` (kayıtların silinmez).
+
+## Geliştirme
+
+```powershell
+uv sync --extra fl
+uv run pytest
+uv run auralith --home .\data --keep-alive
+```
+
+[API](docs/API.md) · [Mimari kararlar](docs/ADR) · [Sorun giderme](docs/runbooks/sorun-giderme.md) · [Ajan kuralları](AGENTS.md)
+
+## Kullanılan kaynaklar
+
+| Kaynak | Ne için | Lisans |
+|---|---|---|
+| [fLMCP / flmcp-studio](https://github.com/geezoria/FLStudioMCP) (geezoria) | FL Studio köprüsü | MIT |
+| [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (Tobias Erichsen) | Sanal MIDI portu, ayrı kurulur | Kendi koşulları |
+| [FastAPI](https://github.com/fastapi/fastapi), [Pydantic](https://github.com/pydantic/pydantic) | Yerel API, veri doğrulama | MIT |
+| [Starlette](https://github.com/Kludex/starlette), [Uvicorn](https://github.com/Kludex/uvicorn) | Web altyapısı | BSD-3-Clause |
+| [NumPy](https://github.com/numpy/numpy), [SciPy](https://github.com/scipy/scipy) | Ses ölçümü, mastering | BSD-3-Clause |
+| [Mido](https://github.com/mido/mido), [PyYAML](https://pyyaml.org) | MIDI dosyaları, ayarlar | MIT |
+| [SQLite](https://sqlite.org) | Kayıtlar ve arama | Kamu malı |
+| [pytest](https://github.com/pytest-dev/pytest), [HTTPX](https://github.com/encode/httpx), [Playwright MCP](https://github.com/microsoft/playwright-mcp), [uv](https://github.com/astral-sh/uv) | Test ve geliştirme | Kendi lisansları |
+
+FL Studio, Image-Line'ın ürünüdür. Auralith'in Image-Line ile bağlantısı yoktur. [T3 Code](https://t3.codes) ile geliştirildi.
+
+## Teşekkür
+
+Bu projenin temeli [@Yagofor](https://github.com/yagofor)'un FL AI Chat ön sürüm çalışmasına dayanır. Desteği için teşekkürlerimizi sunarız.
