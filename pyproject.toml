@@ -1,6 +1,6 @@
 [project]
 name = "auralith"
-version = "0.1.0"
+dynamic = ["version"]
 description = "FL Studio için yerel, geri alınabilir ve ölçülebilir AI prodüksiyon asistanı"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
@@ -31,6 +31,9 @@ dev = ["pytest", "httpx"]
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "backend/auralith/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["backend/auralith"]

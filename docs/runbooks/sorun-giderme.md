@@ -13,5 +13,6 @@ Günlük: `%LOCALAPPDATA%\Auralith\auralith.log`
 | Diskte 500 MB'den az yer | Yeni dosya ve değişiklik yazılmaz. Yer aç ya da eski bir projenin kayıtlarını sil |
 | Kayıtlar okunamadı | Auralith'i kapat, `auralith --restore <yedek.zip>` |
 | Not çakışması | Senin notun korunur, yeni sürüm yanına `.conflict-…` adıyla yazılır. İkisini elle birleştir |
-| Güncelleme | Önce yedek al. Veritabanı yükseltilirken eski hâli `auralith-v<n>-….db` olarak saklanır. Geri dönmek için eski sürümü kur ve yedeği yükle |
+| Güncelleme çakıştı | Hiçbir dosya değişmedi. Depoda `git fetch --tags` ve `git merge v<sürüm>` ile çakışmayı elle çöz, sonra `scripts\install.ps1` |
+| Güncelleme sonrası geri dönme | Önceki kod durumu `git for-each-ref refs/auralith/yedek` ile listelenir. Veritabanı yükseltilirken eski hâli `auralith-v<n>-….db` olarak saklanır. Geri dönmek için eski sürümü kur ve yedeği yükle |
 | Veri silme | Ayarlar > Bu projenin kayıtlarını sil. Eski yedek dosyaları ayrıca silinmeli |

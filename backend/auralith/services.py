@@ -9,10 +9,11 @@ from typing import Literal
 
 from pydantic import Field
 
+from . import __version__, update
 from .audio import analysis, mastering, render_qa
 from .core import config as cfg
 from .core.contracts import FeedbackIn, MemoryHit, PreferenceStatus, Strict, new_id
-from .core.errors import Conflict, Forbidden, Invalid
+from .core.errors import Conflict, Forbidden, Invalid, Unavailable
 from .daw.base import DawAdapter
 from .daw.fake import FakeDaw
 from .daw.gateway import Gateway
@@ -66,6 +67,8 @@ class Services:
         self.engine = Engine(self.store, self.gateway, self.providers, lambda: self.config, self.recall)
         self._open_vault()
         self.last_seen = time.time()
+        self.stopping = threading.Event()
+        self.restart_args: list[str] = []
         self._status: tuple[float, list[dict]] = (0, [])
         self._status_lock = threading.Lock()
 
@@ -85,6 +88,7 @@ class Services:
             self.scheduler.start()
 
     def stop(self) -> None:
+        self.stopping.set()
         self.engine.close()
         self.scheduler.stop()
         if hasattr(self.daw, "close"):
@@ -188,6 +192,48 @@ class Services:
         r = create_project_card(self.vault, entry, {**answers, "technical": technical})
         self.index.reindex()
         return {"note": r.path.relative_to(self.vault.root).as_posix(), "conflict": r.conflict}
+
+    # --- güncelleme ---------------------------------------------------------
+    def watch_updates(self) -> None:
+        def work():
+            while not self.stopping.is_set():
+                age = time.time() - float(update.read_state(self.home).get("checked_ts") or 0)
+                if self.config.updates.check and not 0 <= age < update.CHECK_EVERY:
+                    try:
+                        update.check(self.home)
+                    except (update.UpdateError, OSError) as e:
+                        log.info("sürüm denetimi: %s", e)
+                self.stopping.wait(3600)
+        threading.Thread(target=work, daemon=True).start()
+
+    def update_status(self) -> dict:
+        state = update.read_state(self.home)
+        return {"current": __version__, "latest": state.get("latest"), "checked_at": state.get("checked_at"),
+                "available": update.available(state) is not None, "unsupported": update.unsupported(),
+                "result": state.get("result")}
+
+    def check_update(self) -> dict:
+        try:
+            update.check(self.home)
+        except update.UpdateError as e:
+            raise Unavailable(str(e)) from e
+        return self.update_status()
+
+    def install_update(self) -> dict:
+        tag, reason = update.available(update.read_state(self.home)), update.unsupported()
+        if not tag or reason:
+            raise Conflict(reason or "Yeni sürüm yok.")
+        self.engine.blocked = "Güncelleme başlıyor; birazdan yeniden dene."
+        try:
+            if self.store.active_run():
+                raise Conflict("Çalışma sürerken güncellenmez; önce bitir ya da durdur.")
+            saved = self.backup()
+            update.spawn(self.home, tag, self.restart_args)
+        except BaseException:
+            self.engine.blocked = ""
+            raise
+        self.stopping.set()
+        return {"installing": tag, "backup": str(saved)}
 
     def backup(self) -> Path:
         return maintenance.backup(self.db, self.home, self.vault.root)

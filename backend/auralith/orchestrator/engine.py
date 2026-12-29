@@ -33,10 +33,13 @@ class Engine:
         self.config, self.memory = config, memory
         self.cancels: dict[str, threading.Event] = {}
         self.retry_wait = 2.0
+        self.blocked = ""  # doluysa yeni çalışma başlamaz
 
     # --- dışarıdan çağrılanlar -------------------------------------------
     def start(self, req: RunRequest) -> dict:
         cfg = self.config()
+        if self.blocked:
+            raise Conflict(self.blocked)
         if req.provider and req.provider not in self.providers:
             raise Invalid("Bilinmeyen sağlayıcı.")
         if req.mode == Mode.AUTONOMOUS and not self.gateway.autonomous_allowed():

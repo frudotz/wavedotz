@@ -17,4 +17,6 @@
 
 **Yedek.** Ayarlar > Yedek al; kayıtları, ayarları ve notları kapsar. Render ve `.flp` kopyaları (`artifacts` klasörü) büyük olduğu için girmez, ayrıca yedekle. Geri yükleme (Auralith kapalıyken): `auralith.exe --restore <yedek.zip>`. O anki veriler silinmez, ayrı klasöre taşınır.
 
+**Güncelleme.** Ayarlar > Sürüm. Auralith günde bir kez GitHub'daki sürüm etiketlerini sorar; kapatabilirsin. Kurmadan önce kayıtların, ayarların ve notların yedeklenir; bunlar program klasörünün dışındadır ve güncelleme onlara dokunmaz. Kodda yaptığın değişiklikler yeni sürümle birleştirilir. Çakışma varsa güncelleme yapılmaz. Yeni sürüm açılmazsa eskisine dönülür. Güncelleme yalnız `git clone` ile kurulmuş kopyada çalışır.
+
 **Gizlilik.** İsteğin, proje özeti (kanal ve pattern adları, notalar), son ölçümler ve ilgili notlar seçtiğin modelin sağlayıcısına gider. Ses dosyası gitmez.
