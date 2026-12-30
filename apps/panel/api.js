@@ -201,7 +201,10 @@ export const api = {
       body: { decision },
     }),
   getConfig: () => request("/v1/config"),
-  saveConfig: (config, ifMatch) => request("/v1/config", { method: "PUT", body: config, ifMatch }),
+  saveConfig: async (config, ifMatch) => {
+    if (!ifMatch) throw new ApiError("Ayar sürümü bilinmiyor. Yenile ve yeniden dene.", { code: "config_changed" });
+    return request("/v1/config", { method: "PUT", body: config, ifMatch });
+  },
   getUpdateStatus: () => request("/v1/update"),
   checkUpdate: () => request("/v1/update/check", { method: "POST", body: {} }),
   installUpdate: () =>

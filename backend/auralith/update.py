@@ -155,9 +155,11 @@ class Repo:
             os.close(os.open(held, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         except FileExistsError as e:
             raise UpdateError("Depoda başka bir git işlemi sürüyor (index.lock); bitince yeniden dene.") from e
+        ours = True
         try:
             self._refuse_half_staged()
             with tempfile.TemporaryDirectory() as t:
+                self._save_staged(index, Path(t) / "staged", old_head)
                 work = Path(t) / "index"
                 self._move(before, after, head, old_head, {"GIT_INDEX_FILE": str(work)})
                 try:
@@ -165,10 +167,22 @@ class Repo:
                     self.run("update-index", "-q", "--refresh", ok=(0, 1), GIT_INDEX_FILE=str(work))
                     shutil.copyfile(work, held)
                     os.replace(held, index)
+                    ours = False  # bundan sonra görülen kilit başkasınındır
                 except (UpdateError, OSError):
                     pass  # dosyalar ve HEAD yeni sürümde; yalnız git'in dizini eski kaldı
         finally:
-            held.unlink(missing_ok=True)
+            if ours:
+                held.unlink(missing_ok=True)
+
+    def _save_staged(self, index: Path, copy: Path, head: str) -> None:
+        """Hazırlanmış içeriği yedek referansa yazar; dosya bu sırada yeniden düzenlenirse tek kopyası odur."""
+        if not index.exists():
+            return
+        shutil.copyfile(index, copy)
+        tree = self.out("write-tree", GIT_INDEX_FILE=str(copy))
+        if tree != self.out("rev-parse", f"{head}^{{tree}}"):
+            c = self.out("commit-tree", tree, "-p", head, "-m", "Güncelleme öncesi hazırlanmış (staged) içerik")
+            self.run("update-ref", f"refs/auralith/yedek/{time.strftime('%Y%m%d-%H%M%S')}-staged-{c[:8]}", c)
 
     def _move(self, before: str, after: str, head: str, old_head: str, index: dict[str, str]) -> None:
         self.run("read-tree", before, **index)

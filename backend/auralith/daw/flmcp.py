@@ -29,6 +29,7 @@ from typing import Any
 from ..core.contracts import (CAPABILITY_NAMES, Capability, ChannelState, MixerTrackState, Note, Operation,
                               PatternState, Snapshot, Support, new_id)
 from ..library import fl_paths
+from ..library.plugins import vendor_of
 from . import ops
 from .base import DawDisconnected, DawError
 
@@ -296,7 +297,7 @@ class FlMcpDaw:
         if len(loaded) != 1:
             raise DawError(f"FL '{name}' yerine {len(loaded)} efekt bildirdi.")
         shown = str(loaded[0]["name"])
-        if not ops.same_plugin(name, shown):
+        if not ops.same_plugin(name, shown, vendor_of(preset)):
             raise DawError(f"FL '{name}' yerine '{shown}' yükledi.")
         return shown
 

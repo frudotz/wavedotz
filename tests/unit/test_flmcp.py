@@ -415,6 +415,7 @@ EFFECT = {"type": "load_effect", "track": 1, "plugin": "Pro-Q 3"}
 def fx(fl, tmp_path):
     preset = tmp_path / "Pro-Q 3.fst"
     preset.write_bytes(b"x")
+    preset.with_suffix(".nfo").write_text("ps_file_vendorname_0=FabFilter", encoding="utf-8")
     fl[1].daw.fl_dir = tmp_path
     fl[1].daw.find_effect = lambda name, record: preset if name == "Pro-Q 3" else None
     return fl
@@ -544,3 +545,13 @@ def test_load_reply_and_project_must_agree(fx):
         return {"ok": True, "loaded": [{"name": "Delay"}]} if action == "mixer.loadEffect" else r
     b.call = call
     assert planned(gw, EFFECT, TEMPO)().status == "needs_human" and b.tempo != 150
+
+
+@pytest.mark.parametrize("asked, shown, vendor, same", [
+    ("Pro-Q 3", "FabFilter Pro-Q 3", "FabFilter", True), ("Fruity Limiter", "Fruity limiter", "Image-Line", True),
+    ("Pro-Q 3", "FabFilter Pro-Q 3", "", False), ("Ozone 11", "Ozone 11 Imager", "iZotope", False),
+    ("Fruity Parametric EQ 2", "Fruity Parametric EQ", "Image-Line", False),
+    ("Fruity Delay 3", "Fruity Delay", "Image-Line", False)])
+def test_only_the_vendor_may_differ_in_plugin_names(asked, shown, vendor, same):
+    from auralith.daw.ops import same_plugin
+    assert same_plugin(asked, shown, vendor) is same

@@ -70,10 +70,13 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
     return s, {"op": op.type, "target": target, "before": before, "after": after}
 
 
-def same_plugin(asked: str, shown: str) -> bool:
-    """FL adı üreticiyle ya da onsuz gösterebilir: "Pro-Q 3" = "FabFilter Pro-Q 3"."""
-    a, b = (set(re.findall(r"[^\W_]+", n.casefold())) for n in (asked, shown))
-    return bool(a and b) and (a <= b or b <= a)
+def same_plugin(asked: str, shown: str, vendor: str = "") -> bool:
+    """FL adı üreticiyle ya da onsuz gösterebilir ("Pro-Q 3" = "FabFilter Pro-Q 3"); gerisi birebir aynı olmalı."""
+    def words(s: str) -> list[str]:
+        return re.findall(r"[^\W_]+", s.casefold())
+    extra = {*words(vendor), "x64"}
+    a, b = ([w for w in words(n) if w not in extra] or words(n) for n in (asked, shown))
+    return bool(a) and a == b
 
 
 def settle(state: Snapshot, op: Operation, expected: Snapshot, actual: Snapshot, loaded: str | None) -> Snapshot:

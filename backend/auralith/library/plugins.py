@@ -114,6 +114,10 @@ def _nfo(path: Path) -> dict[str, str]:
     return {k.strip(): v.strip() for k, _, v in (line.partition("=") for line in text.splitlines()) if v}
 
 
+def vendor_of(preset: Path) -> str:
+    return _nfo(preset.with_suffix(".nfo")).get("ps_file_vendorname_0", "")
+
+
 def inventory(database: Path, overrides: dict[str, str] | None = None) -> list[Plugin]:
     chosen = {k.casefold(): v for k, v in (overrides or {}).items()}
     out: dict[tuple[str, str], Plugin] = {}

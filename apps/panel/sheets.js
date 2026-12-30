@@ -1883,6 +1883,10 @@ export function createSettingsController({
           // The open form may be saved later only if nobody else changed the config meanwhile
           if (formTag === configTag(fresh)) formTag = configTag(updated);
           rawConfig = updated;
+          if (draftConfig) {
+            // Same turn as formTag: a waiting form save must see both or neither
+            mutator(draftConfig);
+          }
           return updated;
         } catch (err) {
           if (err.code !== "config_changed" || attempt === 3) throw err;
@@ -1899,11 +1903,6 @@ export function createSettingsController({
       next.library.plugin_roles = next.library.plugin_roles || {};
       mutator(next.library);
     });
-    if (draftConfig) {
-      draftConfig.library = structuredClone(
-        updated.library || { sample_root: null, plugin_roles: {} },
-      );
-    }
     if (onConfigSaved) await onConfigSaved(updated);
     return updated;
   }
@@ -2424,6 +2423,9 @@ export function createSettingsController({
       render();
       try {
         await configQueue;
+        if (draftConfig !== draft) {
+          throw new Error("Ayarlar bu sırada yeniden yüklendi. Değişikliğini yeniden yap.");
+        }
         const updated = await api.saveConfig(draft, formTag);
         rawConfig = updated;
         resetDraft(updated);

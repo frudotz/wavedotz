@@ -190,7 +190,8 @@ class Widget:
             self.shown = False
         elif self._alive():
             self._show()
-        elif not (self.service and self.service.poll() is None):
+        elif self.panel or not (self.shown and self.service and self.service.poll() is None):  # açılmakta değil
+            self._drop()  # penceresi kapanmış tarayıcı yaşıyorsa yeni pencere ona devredilir ve bulunamaz
             self.panel, self.shown, self.opened = None, True, time.monotonic()
             url = f"http://127.0.0.1:{int(self.link['port'])}/#t={self.link['token']}"
             self.service = subprocess.Popen([
@@ -271,6 +272,10 @@ class Widget:
         """Penceresi hiç çıkmamış tarayıcıyı bırakır."""
         if self.service and self.service.poll() is None:
             self.service.terminate()
+            try:
+                self.service.wait(3)
+            except subprocess.TimeoutExpired:
+                pass
         self.service, self.panel, self.shown = None, None, False
 
     def close(self) -> None:

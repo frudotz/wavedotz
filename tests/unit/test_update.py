@@ -286,3 +286,37 @@ def test_failed_start_of_installer_is_retried(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         cli.auto_update(tmp_path, [])
     assert not update.read_state(tmp_path)["installing"]
+
+
+def test_staged_content_edited_again_during_switch_is_backed_up(repos, monkeypatch):
+    up, me = repos
+    real_merge, real_run = update.Repo._merge, update.Repo.run
+
+    def merge(self, *a):
+        out = real_merge(self, *a)
+        (me / "not.txt").write_text("v1", encoding="utf-8")
+        git(me, "add", "not.txt")
+        return out
+
+    def run(self, *args, **k):
+        if args[:2] == ("update-ref", "-m"):
+            (me / "not.txt").write_text("v2", encoding="utf-8")
+        return real_run(self, *args, **k)
+    monkeypatch.setattr(update.Repo, "_merge", merge)
+    monkeypatch.setattr(update.Repo, "run", run)
+    install(up, me)
+    ref = git(me, "for-each-ref", "--format=%(refname)", "refs/auralith/yedek/*-staged-*").splitlines()[0]
+    assert git(me, "show", f"{ref}:not.txt") == "v1" and (me / "not.txt").read_text(encoding="utf-8") == "v2"
+
+
+def test_lock_taken_by_another_git_after_the_swap_is_left_alone(repos, monkeypatch):
+    up, me = repos
+    real, lock = update.os.replace, me / ".git/index.lock"
+
+    def replace(a, b):
+        real(a, b)
+        if str(a).endswith("index.lock"):
+            lock.write_text("başkası")
+    monkeypatch.setattr(update.os, "replace", replace)
+    install(up, me)
+    assert lock.read_text() == "başkası"
