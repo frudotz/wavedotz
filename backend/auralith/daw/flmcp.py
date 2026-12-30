@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ctypes
 import difflib
+import glob
 import hashlib
 import json
 import math
@@ -42,8 +43,8 @@ OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
 SAMPLER = Path("Data/Patches/Plugin database/Generators/Sampler/Sampler.fst")
 NOTE_EXTRA = ("velocity", "pan", "release", "fcut", "fres", "color", "pitchofs", "slide", "porta", "muted")
 LOST = re.compile(r"unavailable|status unknown|timed out|no response", re.I)
-NO_FILE = ("Açık projenin dosyası belirlenemedi. Yeni kaydedildiyse Ayarlar'dan yolunu yaz. Aynı adda başka projen "
-           "varsa FL açık olanın yolunu bildirmediği için projeyi farklı bir adla kaydet.")
+NO_FILE = ("Açık projenin dosyası belirlenemedi; FL Studio yalnız adını bildiriyor. Projeyi Ctrl+S ile kaydet, sonra "
+           "klasörünü buraya yaz. Örnek: proje yolu D:\\Müzik\\Projem")
 READS = {"project.metadata", "mixer.snapshot", "channels.all", "patterns.list", "transport.status", "plugins.params",
          "plugins.name", "plugins.getParam", "project.undoHistory", "project.changedFlag"}
 REOPEN_WAIT = 60  # saniye
@@ -137,6 +138,30 @@ def find_projects(name: str) -> list[Path]:
                  if f.name.casefold() == name.casefold() and f.is_file()}.values())
 
 
+def nearby_projects(name: str) -> list[Path]:
+    """Yeni kaydedilen proje, FL kapanana kadar son açılanlar listesine girmez: son projelerin çevresine bakılır."""
+    if os.name != "nt":
+        return []
+    import winreg
+    roots: list[Path] = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Image-Line") as k:
+            newest = max((winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])
+                          if re.fullmatch(r"FL Studio \d+", winreg.EnumKey(k, i))), key=lambda v: int(v.split()[-1]))
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"Software\Image-Line\{newest}\MRU") as k:
+            roots = [Path(str(winreg.EnumValue(k, i)[1])).parent for i in range(min(3, winreg.QueryInfoKey(k)[1]))]
+    except (OSError, ValueError):
+        return []
+    hits: dict[str, Path] = {}
+    for root in roots:
+        for deep in ("", "*/", "*/*/"):
+            try:
+                hits |= {os.path.normcase(f): f for f in root.glob(deep + glob.escape(name)) if f.is_file()}
+            except OSError:
+                continue
+    return list(hits.values())
+
+
 def _digest(notes: list[dict]) -> str:
     keep = ("midi", "time_quarters", "duration_quarters", *NOTE_EXTRA)
     rows = sorted(json.dumps([round(n[k], 4) if isinstance(n.get(k), float) else n.get(k) for k in keep])
@@ -212,6 +237,12 @@ class FlMcpDaw:
             client, piano_roll = BridgeClient(timeout=10), file_bridge.stage_and_run
         self.client, self.piano_roll = client, piano_roll
         self.project_file, self.window_name, self.find = project_file, window_name, find
+        self.nearby: Callable[[str], list[Path]] = nearby_projects if find is find_projects else lambda name: []
+        self._path: Path | None = None  # son okumada bulunan proje dosyası
+        self._proven: tuple[Path, Path | None] | None = None  # içeriği canlı projeyle eşleşmiş dosya, o anki ayar
+        self._live: list[str] = []  # kanıtlanan projenin son okunan kanal adları
+        self._looks: dict[Path, tuple] = {}  # dosya -> (izi, kanal adları, tempo)
+        self._searched: tuple[str, float] = ("", 0.0)
         self.roll_visible, self.relaunch, self.reload = roll_visible, relaunch, self._reload
         # Bu oturumda yaptığımız ve alan alan geri yazılamayan adımlar, sırayla:
         # [notes, pattern, kanal, eski notalar, yazdığımızın özeti] | [pattern, no] | [channel] | [effect]
@@ -280,10 +311,11 @@ class FlMcpDaw:
             last = self._call("project.metadata")  # okuma sürerken değişen ya da kirlenen proje temiz sayılmasın
             if self.window_name() != self._open:
                 raise DawError("Okuma sırasında başka bir proje açıldı.")
-        path = self._project_path()
+            dirty = any(m.get("has_unsaved_changes") is not False for m in (meta, last))
+            path = self._path = self._project_path([c["name"] or "" for c in chans], meta["tempo"], dirty)
         return Snapshot(
             title=path.stem if path else (self._open or ""), path=str(path) if path else None,
-            dirty=any(m.get("has_unsaved_changes") is not False for m in (meta, last)), tempo_bpm=round(meta["tempo"], 3),
+            dirty=dirty, tempo_bpm=round(meta["tempo"], 3),
             channels=[ChannelState(index=c["index"], name=c["name"] or "", volume=_clamp(c["volume"], 0, 1, 0),
                                    pan=_clamp(c["pan"], -1, 1, 0), muted=bool(c["is_muted"]),
                                    mixer_track=max(0, c["fx_track"] or 0)) for c in chans],
@@ -294,16 +326,58 @@ class FlMcpDaw:
                                             if isinstance(x, dict)]) for t in mix["tracks"]],
             patterns=[PatternState(index=p["index"], name=p["name"] or "", notes=None) for p in pats])
 
-    def _project_path(self) -> Path | None:
-        """Açık proje dosyası; pencere adı doğrulamazsa ya da aynı adda dosyalar varsa tahmin edilmez."""
+    def _look(self, path: Path) -> tuple[list[str], float] | None:
+        """Kayıtlı dosyanın kanal adları ve temposu; dosya değişmedikçe yeniden okunmaz."""
+        try:
+            st = path.stat()
+            at = st.st_mtime_ns, st.st_size
+            if self._looks.get(path, (None,))[0] != at:
+                self._looks[path] = (at, flp_file.look(path))
+            return self._looks[path][1]
+        except (OSError, DawError):
+            return None
+
+    def _project_path(self, channels: list[str], tempo: float, dirty: bool) -> Path | None:
+        """Açık proje dosyası. FL yalnız adını bildirir; aynı adlı dosyalardan içeriği canlı projeye uyan seçilir.
+
+        Kesin olmayan durumda tahmin edilmez: yanlış dosya yedeklenir ya da değiştirilirdi."""
         name = self.window_name()
         if not name:
             return None
-        hits = {os.path.normcase(f): f for f in self.find(name)}
-        chosen = self.project_file
-        if chosen and chosen.name.casefold() == name.casefold() and chosen.is_file():
-            hits[os.path.normcase(chosen)] = chosen
-        return next(iter(hits.values())) if len(hits) == 1 else None  # FL tam yolu bildirmiyor
+
+        def usable(f: Path | None) -> bool:
+            return bool(f and f.name.casefold() == name.casefold() and f.is_file())
+        known = self._proven[0] if self._proven and self._proven[1] == self.project_file else None
+        told = [f for f in (known, self.project_file) if usable(f)]
+        hits = {os.path.normcase(f): f for f in [*self.find(name), *told]}
+
+        def fits(f: Path) -> bool:
+            seen = self._look(f)
+            return bool(seen) and seen[0] == channels and (dirty or abs(seen[1] - tempo) < 0.01)
+        same = [f for f in hits.values() if fits(f)]
+        if not same and (self._searched[0] != name or time.monotonic() - self._searched[1] > 60):
+            same = [f for f in self.nearby(name) if fits(f)]
+            self._searched = (name, time.monotonic())
+        found = same[0] if len(same) == 1 else next((f for f in told if f in same), None)
+        if found:
+            self._proven, self._live = (found, self.project_file), channels
+            return found
+        if same:
+            return None
+        if len(hits) == 1 and self._look(only := next(iter(hits.values()))) is None:
+            return only  # içeriği okunamayan tek dosya
+        if not dirty:
+            return None
+        # kaydedilmemiş değişiklik: bu oturumda kanıtlanan ya da yalnız kanal eklenmiş, tek olası dosya
+        if usable(known) and (set(self._live) & set(channels) or len(self._live) == len(channels)):
+            self._live = channels
+            return known
+        near = [f for f in hits.values() if (seen := self._look(f)) and seen[0] and set(seen[0]) <= set(channels)]
+        return near[0] if len(near) == 1 and (len(hits) == 1 or near[0] in told) else None
+
+    def no_file(self) -> str:
+        """Değişiklik için gereken proje dosyası bilinmiyorsa kullanıcıya söylenecek söz."""
+        return "" if self._path or self.snapshot().path else NO_FILE
 
     def _same_project(self) -> None:
         name = self.window_name()
@@ -826,7 +900,7 @@ class FlMcpDaw:
         return round((status.get("position_ticks") or 0) / 384 + 1, 2)  # 96 ppq, 4/4
 
     def layout(self) -> dict | None:
-        path = self._project_path()
+        path = self._path if self.window_name() == self._open else None
         try:
             return flp_file.layout(path) if path else None
         except DawError:

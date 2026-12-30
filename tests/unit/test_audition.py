@@ -38,6 +38,21 @@ def test_ogg_inside_wav_is_sent_without_the_container(tmp_path):
     assert ears.audio(tmp_path / "a.wv") is None
 
 
+def test_only_the_sound_stream_of_a_mixed_ogg_is_sent(tmp_path):
+    def page(serial, body):
+        return b"OggS\0\0" + b"\0" * 8 + struct.pack("<I", serial) + b"\0" * 8 + bytes([1, len(body)]) + body
+    f = tmp_path / "a.wav"
+    f.write_bytes(riff(chunk(b"fmt ", b"g" * 18), chunk(b"data", page(0, b"ses") + page(16, b"ek") + page(0, b"son"))))
+    assert ears.audio(f) == (page(0, b"ses") + page(0, b"son"), ".ogg")
+
+
+def test_the_content_decides_the_format_not_the_extension(tmp_path):
+    f = tmp_path / "a.wav"
+    for raw, want in ((OGG, (OGG, ".ogg")), (b"fLaC1", (b"fLaC1", ".flac")), (b"wvpk", None), (b"", None)):
+        f.write_bytes(raw)
+        assert ears.audio(f) == want
+
+
 @pytest.fixture
 def kit(studio):
     def make(*answers, cloud=True):
