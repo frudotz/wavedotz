@@ -14,8 +14,6 @@ import {
   applyRunEvent,
   createRunState,
   mountOrUpdateRun,
-  runSteps,
-  stageOf,
 } from "./run-view.js";
 import {
   createMemoryController,
@@ -27,7 +25,7 @@ import {
 import { setupFrame } from "./frame.js";
 import { streamRunEvents } from "./sse.js";
 import { applyTheme, assistantTitle, renderWelcome, restoreTheme } from "./theme.js";
-import { createStage, mountSend } from "./crystal.js";
+import { mountHeader, mountSend } from "./facets.js";
 
 restoreTheme();
 
@@ -64,7 +62,7 @@ const runItems = new Map(); // runId -> runItemState
 const runOrder = []; // chronological runIds (oldest -> newest)
 const runNodes = new Map(); // runId -> DOM node
 let streamController = null;
-const stage = createStage($("crystal"), () => showSteps());
+mountHeader(document.querySelector("header"));
 mountSend($("sendBtn"));
 const tempo = { key: "", bpm: null };
 
@@ -305,7 +303,6 @@ function updateHeader() {
     : "Köprü bağlı değil";
   if ($("bridgeStatus").textContent !== statusText) $("bridgeStatus").textContent = statusText;
 
-  $("assistantName").textContent = assistantTitle(state.config?.ui?.producer_name);
   const titleEl = $("projectTitle");
   if (state.project) {
     const title = state.project.title;
@@ -324,29 +321,19 @@ function updateHeader() {
   }
 
   $("syncBtn").disabled = state.syncBusy || Boolean(state.protocolMismatch);
-  updateStage();
+  updateAssistantLine();
   refreshTempo();
 }
 
 const providerLabel = (id) => state.providers.find((p) => p.id === id)?.label || id;
 
-const lastRun = () => runItems.get(state.activeRunId || runOrder[runOrder.length - 1]);
-
-function updateStage() {
+function updateAssistantLine() {
   const connected = state.bridge?.connected && !state.offline;
-  const bpm = state.project ? tempo.bpm : null;
-  const note = bpm ? `${bpm} BPM` : "";
-  if (!connected) return stage({ mode: "off", label: state.booting ? "Bağlanıyor" : "FL bağlı değil", note: "", steps: [], bpm });
-  const item = lastRun();
-  stage({ ...stageOf(item), note, bpm, steps: item ? runSteps(item, providerLabel) : [] });
-}
-
-function showSteps() {
-  const details = runNodes.get(lastRun()?.run.id)?.querySelector(".run-details");
-  if (!details) return;
-  sheetManager.close({ restoreFocus: false });
-  details.open = true;
-  details.scrollIntoView({ block: "nearest" });
+  const bpm = state.project && tempo.bpm ? `${tempo.bpm} BPM` : "";
+  const line = [assistantTitle(state.config?.ui?.producer_name), connected ? bpm : state.booting ? "" : "FL Studio bağlı değil"];
+  $("assistantName").textContent = line.filter(Boolean).join(", ");
+  document.querySelector(".shell").classList.toggle("off", !connected && !state.booting);
+  document.documentElement.style.setProperty("--beat", `${(60 / (tempo.bpm || 120)).toFixed(3)}s`);
 }
 
 async function refreshTempo() {
@@ -465,7 +452,6 @@ function updateComposerState() {
   sendBtn.setAttribute("aria-label", label);
 
   $("promptInput").disabled = blocked;
-  updateStage();
   updateModeControl();
   updateProviderControl();
 }
@@ -517,7 +503,6 @@ function renderLog({ forceScroll = false } = {}) {
     return;
   }
 
-  updateStage();
   const emptyEl = log.querySelector(".empty, .state-box");
   if (emptyEl) emptyEl.remove();
 
