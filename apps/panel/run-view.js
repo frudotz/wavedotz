@@ -1,5 +1,5 @@
 import { btn, el, formatTime, formatValue, richText } from "./dom.js";
-import { laneOf, renderStrip, stepsOf } from "./strip.js";
+import { renderSteps, stepsOf } from "./steps.js";
 
 export const TERMINAL_STATUSES = new Set(["done", "failed", "cancelled", "awaiting_human"]);
 
@@ -27,12 +27,6 @@ const RUN_STATUS_LABELS = {
   done: "Tamamlandı",
   failed: "Hata",
   cancelled: "Durduruldu",
-};
-
-const TASK_STATE_LABELS = {
-  running: "çalışıyor…",
-  done: "tamam",
-  failed: "hata",
 };
 
 const RISK_TEXT = {
@@ -116,6 +110,7 @@ export function createRunState(run) {
     operations: [],
     steps: [], // tasks and operations in the order they happened
     heard: "",
+    takes: {},
     notices: [],
     planBusy: false,
     planError: "",
@@ -248,6 +243,7 @@ export function applyRunEvent(item, event) {
     }
     case "beat.heard":
       if (typeof data.comment === "string") item.heard = data.comment;
+      item.takes = data.takes || {};
       if (data.message) item.notices.push({ kind: "info", text: data.message });
       break;
     case "checkpoint.created":
@@ -748,17 +744,79 @@ function renderFeedback(slot, item, context, handlers) {
 
 function voice(lane) {
   const box = el("section", "voice");
-  box.append(el("h3", `voice-name lane-${lane}`), el("div", "assistant"));
+  box.append(el("h3", `voice-name lane-${lane}`, roleLabel("listener")), el("div", "assistant"));
   return box;
 }
 
-function speak(box, name, text) {
-  box.hidden = !text;
-  const [title, body] = box.children;
-  title.textContent = name;
-  if (body.dataset.text === (text || "")) return;
-  body.dataset.text = text || "";
-  richText(body, text || "");
+export const runSteps = (item, providerLabel) =>
+  stepsOf(item, {
+    providerLabel,
+    roleLabel,
+    opLabel,
+    change: (op) => {
+      const parts = [];
+      if (op.target && !sameLabel(opLabel(op.op), op.target)) parts.push(op.target);
+      if (op.ok && (op.before !== undefined || op.after !== undefined)) {
+        parts.push(`${formatDiffValue(op.op, op.before)} → ${formatDiffValue(op.op, op.after)}`);
+      }
+      if (op.message) parts.push(op.message);
+      return parts.join(": ");
+    },
+  });
+
+/** How the crystal shows this run. */
+export function stageOf(item) {
+  const status = item?.run.status;
+  if (!status) return { mode: "idle", label: "Hazır" };
+  const mode = { awaiting_approval: "wait", done: "done", failed: "failed", awaiting_human: "failed", cancelled: "failed" }[status];
+  return { mode: mode || "work", label: RUN_STATUS_LABELS[status] || status };
+}
+
+function nowDoing(item) {
+  if (item.run.status === "awaiting_approval") return "Onayını bekliyorum";
+  const task = item.tasks[item.tasks.length - 1];
+  if (task?.state === "running") return task.role === "listener" ? "Dinliyorum" : "Üzerinde çalışıyorum";
+  return item.run.status === "queued" ? "Sıraya aldım" : "Uyguluyorum";
+}
+
+/** The first sentence becomes the headline when it is short enough to be one. */
+function splitResult(summary) {
+  const text = (summary || "").trim();
+  const m = text.match(/^([^\n]{1,90}?)(?:[.](?=\s|$)|(?<=[!?])(?=\s|$)|(?=\n|$))\s*([\s\S]*)$/);
+  return m && !/^[-*#`]/.test(text) ? [m[1], m[2]] : ["", text];
+}
+
+function renderTakes(slot, item, context, handlers) {
+  const audio = context.sampleAudio || {};
+  const takes = [["old", "Eski hâli"], ["new", "Yeni hâli"]].filter(([k]) => item.takes[k]?.id);
+  const failed = audio.errorRunId === item.run.id ? audio.error : "";
+  const sig = JSON.stringify([takes.map(([k]) => item.takes[k].id), audio.playingId, audio.loadingId, failed]);
+  if (slot.dataset.sig === sig) return;
+  slot.dataset.sig = sig;
+  slot.hidden = !takes.length;
+  const focused = slot.contains(document.activeElement) ? document.activeElement.dataset.take : "";
+  slot.replaceChildren(
+    ...takes.map(([key, label]) => {
+      const { id, peaks } = item.takes[key];
+      const playing = audio.playingId === id;
+      const b = btn("", () => handlers.onPlaySample(item, { id, take: true }), `take take-${key}`, {
+        disabled: audio.loadingId === id,
+        "aria-pressed": String(playing),
+        "aria-label": `${label}: ${playing ? "durdur" : "dinle"}`,
+      });
+      b.dataset.take = key;
+      const bars = el("span", "take-bars");
+      for (const p of peaks || []) {
+        const bar = el("i");
+        bar.style.height = `${Math.max(6, Math.round(p * 100))}%`;
+        bars.append(bar);
+      }
+      b.append(el("span", playing ? "take-stop" : "take-play"), bars, el("span", "take-name", label));
+      return b;
+    }),
+  );
+  if (failed && takes.length) slot.append(el("p", "inline-error", failed));
+  if (focused) slot.querySelector(`[data-take="${focused}"]`)?.focus();
 }
 
 export function mountOrUpdateRun(container, existingNode, item, context, handlers) {
@@ -768,26 +826,26 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
     root.dataset.runId = item.run.id;
 
     const ask = el("div", "user");
-    ask.append(el("h2", "user-text"), el("div", "user-meta"));
+    ask.append(el("p", "user-text"), el("div", "user-meta"));
 
     const errorSlot = el("p", "inline-error");
     errorSlot.hidden = true;
     const details = el("details", "run-details");
     details.append(
       el("summary", "", "Ayrıntılar"),
-      el("div", "run-tasks"),
-      el("div", "run-ops"),
+      el("ol", "steps"),
       el("div", "run-notices"),
     );
 
     root.append(
       ask,
-      el("div", "run-strip"),
+      el("h2", "headline"),
       el("div", "run-meta"),
+      el("div", "assistant"),
+      el("div", "takes"),
+      voice("ear"),
       el("div", "run-plan"),
       el("div", "run-kit"),
-      voice("maker"),
-      voice("ear"),
       errorSlot,
       el("div", "run-feedback"),
       details,
@@ -797,89 +855,55 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
 
   const [
     userBubble,
-    stripSlot,
+    headSlot,
     metaBar,
+    summarySlot,
+    takesSlot,
+    earSlot,
     planSlot,
     kitSlot,
-    makerSlot,
-    earSlot,
     errorSlot,
     feedbackSlot,
     detailsSlot,
   ] = root.children;
-  const [, tasksSlot, opsSlot, noticesSlot] = detailsSlot.children;
+  const [, stepsSlot, noticesSlot] = detailsSlot.children;
 
-  // 1. The request is the heading of its run
+  // 1. The request
   const [userText, userMeta] = userBubble.children;
   if (userText.textContent !== item.run.prompt) {
     userText.textContent = item.run.prompt;
-    userText.classList.toggle("long", item.run.prompt.length > 110);
   }
   const metaPieces = [MODE_LABELS[item.run.mode] || item.run.mode];
   if (typeof item.run.base_revision === "number") metaPieces.push(`r${item.run.base_revision}`);
   if (item.run.start_at) metaPieces.push(formatTime(item.run.start_at));
   userMeta.textContent = metaPieces.filter(Boolean).join(", ");
 
-  // 2. Run status + budget (shown only while running or when limit was reached)
-  const statusText = RUN_STATUS_LABELS[item.run.status] || item.run.status;
+  // 2. The result, large; while the run works, what it is doing now
+  const { label } = stageOf(item);
+  const isRunning = !TERMINAL_STATUSES.has(item.run.status);
+  let [first, rest] = isRunning ? [nowDoing(item), ""] : splitResult(item.run.summary);
+  let heard = item.run.summary?.includes(item.heard) ? "" : item.heard;
+  if (heard && /^\d+ işlem uygulandı/.test(first)) {
+    // The listener's verdict says more than the number of operations
+    const [verdict, more] = splitResult(heard);
+    if (verdict) [first, rest, heard] = [verdict, item.run.summary, more];
+  }
+  headSlot.textContent = first || (item.run.status === "done" ? "" : label);
+  headSlot.hidden = !headSlot.textContent;
+  headSlot.className = item.run.status === "failed" ? "headline bad-text" : "headline";
+  headSlot.classList.toggle("long", headSlot.textContent.length > 44);
+
+  // 3. Status and budget
   const maxCalls = item.run.budget?.max_calls;
   const callsUsed = typeof item.run.calls_used === "number" ? item.run.calls_used : 0;
-  const isRunning = !TERMINAL_STATUSES.has(item.run.status);
   const limitReached =
     item.budgetLimitHit || (typeof maxCalls === "number" && callsUsed >= maxCalls);
-  const metaChildren = [el("span", `run-status status-${item.run.status}`, statusText)];
-  if (typeof maxCalls === "number" && (isRunning || limitReached)) {
-    metaChildren.push(
-      el("span", limitReached ? "run-budget warn-text" : "run-budget", `${callsUsed}/${maxCalls} model çağrısı`),
-    );
-  }
-  const lastNotice = item.notices[item.notices.length - 1];
-  if (isRunning && lastNotice) metaChildren.splice(1, 0, el("span", "run-now", lastNotice.text));
-  metaBar.replaceChildren(...metaChildren);
-  metaBar.hidden = item.run.status === "done" && metaChildren.length === 1;
-  renderStrip(stripSlot, stepsOf(item, { providerLabel: context.providerLabel || String, opLabel }));
+  metaBar.hidden = typeof maxCalls !== "number" || !(isRunning || limitReached);
+  metaBar.className = limitReached ? "run-meta warn-text" : "run-meta";
+  metaBar.textContent = `${callsUsed}/${maxCalls} model çağrısı`;
 
-  // 3. Compact task flow
-  if (item.tasks.length) {
-    tasksSlot.hidden = false;
-    tasksSlot.replaceChildren(
-      ...item.tasks.map((t) => {
-        const row = el("div", "task-row");
-        row.append(
-          el("span", `dot dot-${t.state}`),
-          el("span", "task-role", roleLabel(t.role)),
-        );
-        if (t.provider) {
-          const provName = context.providerLabel ? context.providerLabel(t.provider) : t.provider;
-          row.append(el("span", "task-provider", provName));
-        }
-        if (t.message) row.append(el("span", "task-msg", t.message));
-        row.append(el("span", `task-state state-${t.state}`, TASK_STATE_LABELS[t.state] || t.state));
-        return row;
-      }),
-    );
-  } else {
-    tasksSlot.hidden = true;
-    tasksSlot.replaceChildren();
-  }
-
-  // 4. Applied operations
-  opsSlot.hidden = !item.operations.length;
-  const list = el("ul", "ops-list");
-  for (const op of item.operations) {
-    const li = el("li", "op-item");
-    const label = opLabel(op.op);
-    li.append(el("span", `dot ${op.ok ? "dot-done" : "dot-failed"}`), el("span", "op-name", label));
-    if (op.target && !sameLabel(label, op.target)) li.append(el("span", "op-target", op.target));
-    if (op.ok && (op.before !== undefined || op.after !== undefined)) {
-      li.append(
-        el("span", "op-change", `${formatDiffValue(op.op, op.before)} → ${formatDiffValue(op.op, op.after)}`),
-      );
-    }
-    if (op.message) li.append(el("span", op.ok ? "dim" : "bad-text", op.message));
-    list.append(li);
-  }
-  opsSlot.replaceChildren(list);
+  // 4. Steps
+  renderSteps(stepsSlot, runSteps(item, context.providerLabel || String));
 
   // 5. Notable notices
   if (item.notices.length) {
@@ -893,6 +917,13 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
   }
 
   detailsSlot.hidden = !item.tasks.length && !item.operations.length && !item.notices.length;
+  if (isRunning && !detailsSlot.dataset.live) {
+    detailsSlot.dataset.live = "1"; // the steps are the news while the run works
+    detailsSlot.open = true;
+  } else if (!isRunning && detailsSlot.dataset.live === "1") {
+    detailsSlot.dataset.live = "0";
+    detailsSlot.open = false;
+  }
   if (item.operations.some((o) => !o.ok) && !detailsSlot.dataset.shown) {
     detailsSlot.dataset.shown = "1"; // a failed step opens the list once
     detailsSlot.open = true;
@@ -902,10 +933,19 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
   renderPlan(planSlot, item, handlers);
   renderKit(kitSlot, item, context, handlers);
 
-  // 7. What each side says, and the error
-  const lastMaker = item.tasks.filter((t) => laneOf(t.role) === "maker").pop();
-  speak(makerSlot, lastMaker ? roleLabel(lastMaker.role) : "Auralith", item.run.summary);
-  speak(earSlot, roleLabel("listener"), item.run.summary?.includes(item.heard) ? "" : item.heard);
+  // 7. The rest of the result, the two takes, the listener and the error
+  summarySlot.hidden = !rest;
+  if (summarySlot.dataset.text !== rest) {
+    summarySlot.dataset.text = rest;
+    richText(summarySlot, rest);
+  }
+  renderTakes(takesSlot, item, context, handlers);
+  const [, heardBody] = earSlot.children;
+  earSlot.hidden = !heard;
+  if (heardBody.dataset.text !== heard) {
+    heardBody.dataset.text = heard;
+    richText(heardBody, heard);
+  }
 
   if (item.run.error) {
     errorSlot.hidden = false;

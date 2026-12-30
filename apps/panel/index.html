@@ -10,13 +10,10 @@
 <body>
 <div class="shell">
   <header>
-    <svg class="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="23 32 600 600"><path fill="#b08cd9" d="M333 40 139 188l201 87z"/><path fill="#8562a3" d="m333 40 194 148-187 87z"/><path fill="#5f4272" d="m527 188-45 292-142-205zM139 188l-19 229 220-142z"/><path fill="#8562a3" d="m120 417 178 208 42-350z"/><path fill="#2e1a35" d="M482 480 298 625l42-350z"/><path fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" d="M172 322h66l43-109 52 217 48-151 33 48h61"/></svg>
     <div class="project-names">
       <h1 id="projectTitle">Bağlanıyor…</h1>
-      <div class="project-sub">
-        <span id="assistantName" class="assistant-name">Auralith</span>
-        <span id="bridgeStatus" class="bridge-status" role="status"><span id="bridgeDot" class="dot"></span><span id="bridgeLabel">Bağlanıyor</span></span>
-      </div>
+      <span id="assistantName" class="assistant-name">Auralith</span>
+      <span id="bridgeStatus" class="sr-only" role="status">Bağlanıyor</span>
     </div>
     <div class="header-actions">
       <button id="syncBtn" class="btn-icon" type="button" aria-label="Projeyi eşitle" title="Projeyi eşitle">
@@ -36,7 +33,7 @@
       </button>
     </div>
   </header>
-  <canvas id="wave" class="wave" aria-hidden="true"></canvas>
+  <div id="crystal" class="crystal"></div>
 
   <div id="fakeBanner" class="banner banner-warn" role="status" hidden>Deneme modu: gerçek FL Studio bağlı değil</div>
   <div id="protocolBanner" class="banner banner-error" role="alert" hidden></div>
@@ -59,19 +56,16 @@
   <dialog id="welcome" class="welcome" aria-labelledby="welcomeTitle"></dialog>
 
   <form id="composer" class="composer">
-    <div id="growWrap" class="grow-wrap" data-value="">
-      <textarea id="promptInput" rows="1" aria-label="Mesaj" placeholder="Projede ne yapayım?"></textarea>
+    <div class="composer-controls">
+      <select id="modeSelect" class="bar-select" aria-label="Çalışma modu"></select>
+      <select id="providerSelect" class="bar-select" aria-label="Sağlayıcı"></select>
+      <button id="providerLoginBtn" class="btn-secondary btn-compact" type="button" hidden>Giriş yap</button>
     </div>
     <div class="composer-bar">
-      <div class="composer-controls">
-        <select id="modeSelect" class="bar-select" aria-label="Çalışma modu"></select>
-        <select id="providerSelect" class="bar-select" aria-label="Sağlayıcı"></select>
-        <button id="providerLoginBtn" class="btn-secondary btn-compact" type="button" hidden>Giriş yap</button>
+      <div id="growWrap" class="grow-wrap" data-value="">
+        <textarea id="promptInput" rows="1" aria-label="Mesaj" placeholder="Projede ne yapayım?"></textarea>
       </div>
-      <button id="sendBtn" class="btn-send" type="submit" aria-label="Gönder" title="Gönder">
-        <svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-        <svg class="halt" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
-      </button>
+      <button id="sendBtn" class="btn-send" type="submit" aria-label="Gönder" title="Gönder"></button>
     </div>
     <p id="modeHint" class="mode-hint" hidden></p>
   </form>
