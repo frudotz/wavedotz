@@ -216,7 +216,7 @@ class AddSampleChannel(Strict):
     sample: str = Field(min_length=1, max_length=40, description="SESLER listesindeki kimlik")
     name: str = Field(min_length=1, max_length=64)
     mixer_track: int = Field(ge=0, le=500)
-    cut_self: bool = Field(default=True, description="Yeni nota öncekini keser; yalnız yeni dosya kopyasında uygulanır")
+    cut_self: bool = Field(default=True, description="Yeni nota öncekini keser; davul ve 808 için true")
     file: str = Field(default="", max_length=300)  # sunucu doldurur: sesin adı
 
 
