@@ -1,51 +1,49 @@
-"""FL Studio'nun tarayıcısından açık projeye ses kanalı ekler (FL 26.2.3'te denendi).
+"""FL Studio'nun tarayıcısından açık projeye kanal ekler (FL 26.2.3'te denendi).
 
-FL'nin betik API'si ses dosyası yükleyemiyor. Bunun yerine ses, benzersiz adla FL'nin kendi ses klasörüne kopyalanır,
-tarayıcının arama kutusunda aranır (tek sonuç kendiliğinden seçilir) ve öğe menüsünden "Open in new channel" seçilir.
+FL'nin betik API'si ses ya da enstrüman yükleyemiyor. Bunun yerine Auralith'in tek yardımcı kanal kaydına (HELPER)
+hangi sesin kullanılacağı yazılır, kayıt tarayıcının arama kutusunda bulunur ve "Open in new channel" seçilir.
+Kullanıcının ses ve plugin dosyaları kopyalanmaz, taşınmaz, adları değişmez; kanal sesi kendi konumundan okur.
 Fare ve klavye kullanılmaz: iletiler yalnız ilgili FL penceresine gönderilir. Listede adım adım gezinilmez; FL her
 durakta sesi çalar ve art arda gezinme pencereyi dondurabilir.
 """
 from __future__ import annotations
 
 import ctypes
-import hashlib
-import re
-import shutil
+import struct
 import time
 from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
 from typing import Any
 
+from fl_studio_mcp import flp_parser, flp_writer
+
 from .base import DawError
 
 FOLDER = Path("Audio") / "Recorded" / "Auralith"  # FL'nin arama dizinine giren kullanıcı klasörü
-AUDIO = 7  # ui.getFocusedNodeFileType: ses dosyası
+HELPER = "auralithkanal"  # arama kutusu boşluk kabul etmez; ad başka hiçbir şeyle eşleşmemeli
 CHAR, KEYDOWN, KEYUP, LDOWN, LUP = 0x102, 0x100, 0x101, 0x201, 0x202
 DOWN, ENTER, ESC = 0x28, 0x0D, 0x1B
 
 
-def token(src: Path) -> str:
-    """Aranacak ad: aynı ses hep aynı dosyaya gider. Arama kutusu boşluk kabul etmez."""
-    return "auralith" + hashlib.sha256(src.read_bytes()).hexdigest()[:12]
-
-
-def stage(sources: list[Path], root: Path) -> bool:
-    """Sesleri FL'nin göreceği klasöre kopyalar; yeni dosya varsa True. Proje bu dosyaları kullanır, silinmez."""
-    folder, new = root / FOLDER, False
-    folder.mkdir(parents=True, exist_ok=True)
-    for src in sources:
-        name = re.sub(r"[^\w \-]+", "", src.stem)[:60].strip()
-        if not find(folder, token(src)):
-            part = folder / f"{token(src)}.kopya"
-            shutil.copyfile(src, part)
-            part.rename(folder / f"{token(src)} {name}{src.suffix.lower()}")
-            new = True
-    return new
-
-
-def find(folder: Path, name: str) -> Path | None:
-    return next((f for f in folder.glob(f"{name} *") if f.is_file()), None)
+def sampler(template: bytes, sample: Path, channel: int, cut_self: bool) -> bytes:
+    """FL'nin boş Sampler kaydına ses yolunu ve "Cut itself" ayarını yazar."""
+    enc, body, seen = flp_writer._encode_event, b"", set()
+    if template[:4] != b"FLhd" or template[14:18] != b"FLdt":
+        raise DawError("FL Studio'nun Sampler kaydı okunamadı.")
+    for event, _, raw in flp_parser._iter_raw_events(memoryview(template[22:])):
+        seen.add(event)
+        if event == 199:  # sürüm: 11.5'ten sonra metinler UTF-16
+            body += enc(199, b"11.5.13\0")
+        elif event == 132:
+            body += enc(132, (channel + 1) * 0x10001 if cut_self else 0)
+        elif event == 192:  # eski biçimde ad; kanal adını Auralith sonradan yazar
+            body += enc(196, f"{sample}\0".encode("utf-16-le"))
+        else:
+            body += bytes(raw)
+    if not {199, 132, 192} <= seen:
+        raise DawError("FL Studio'nun Sampler kaydı beklenen biçimde değil.")
+    return template[:18] + struct.pack("<I", len(body)) + body
 
 
 class Screen:
@@ -122,6 +120,12 @@ class Screen:
         main = self.u.FindWindowW("TFruityLoopsMainForm", None)
         return [h for h in self._inside(None, "TQuickPopupMenuWindow") if self._pid(h) == self._pid(main)]
 
+    def beside_browser(self, menu: int) -> bool:
+        """Öğe menüsü tarayıcının sağ kenarında açılır; FILE gibi başka bir menüye tuş gönderilmez."""
+        panel, r = self._rect(self.u.GetParent(wintypes.HWND(self._one("TQuickEdit")))), self._rect(menu)
+        width = panel.right - panel.left
+        return panel.right - width // 4 <= r.left <= panel.right + width // 4
+
     def press(self, menu: int, *keys: int) -> None:
         for key in keys:
             self.u.PostMessageW(menu, KEYDOWN, key, 1)
@@ -129,60 +133,62 @@ class Screen:
             time.sleep(0.15)
 
 
-class SampleLoader:
-    def __init__(self, call: Callable[..., Any], screen: Any = None, wait: Callable[[float], None] = time.sleep):
+class ChannelLoader:
+    def __init__(self, call: Callable[..., Any], root: Path, screen: Any = None, wait: Callable[[float], None] = time.sleep):
         self.call, self.screen, self.wait = call, screen or Screen(), wait
+        self.file = root / FOLDER / f"{HELPER}.fst"
 
     def ready(self) -> None:
         if self.call("transport.status").get("is_playing"):
-            raise DawError("Ses eklemek için önce FL Studio'da çalmayı durdur.")
+            raise DawError("Kanal eklemek için önce FL Studio'da çalmayı durdur.")
         if self.screen.menus():
             raise DawError("FL Studio'da açık bir menü var; kapatıp yeniden iste.")
 
-    def refresh(self) -> None:
-        self.ready()
-        self.call("ui.showWindow", name="browser")
+    def _browser(self) -> None:
+        self.call("ui.showWindow", name="browser")  # eklenen kanalın penceresi öne geçer; menü komutu öndeki pencereye gider
         self.wait(0.5)
-        self.screen.refresh()
-        self.wait(5)  # FL yeni dosyaları arama dizinine alır
 
-    def _focused(self, name: str) -> bool:
-        r = self.call("ui.browserNavigate", direction=0)  # 0: yalnız okur
-        return r.get("file_type") == AUDIO and str(r.get("caption")).startswith(name)
+    def _find(self) -> bool:
+        self._browser()
+        self.screen.type(HELPER)
+        self.wait(2)
+        if self.call("ui.browserNavigate", direction=0).get("caption") == self.file.name:  # 0: yalnız okur
+            return True
+        self.screen.clear()
+        self.wait(1)
+        return False
 
-    def load(self, name: str) -> dict:
-        """`name` ile başlayan sesi yeni kanala açar ve FL'nin bildirdiği kanalı döndürür."""
+    def load(self, preset: bytes) -> dict:
+        """Kaydı yeni kanala açar ve FL'nin bildirdiği kanalı döndürür."""
         self.ready()
         before = self.call("channels.all")["channels"]
-        self.call("ui.showWindow", name="browser")
-        self.wait(0.5)
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        self.file.write_bytes(preset)
         try:
-            for _ in range(2):  # kutuda kullanıcının araması kaldıysa ilk deneme boş döner
-                self.screen.type(name)
-                self.wait(2)
-                if self._focused(name):
-                    break
-                self.screen.clear()
-                self.wait(1)
-            else:
-                raise DawError("Ses FL Studio'nun tarayıcısında bulunamadı. Tarayıcıda ALL sekmesini aç ve yeniden iste.")
+            if not self._find():  # ilk kullanım ya da kutuda kalmış bir arama
+                self._browser()
+                self.screen.refresh()
+                self.wait(5)  # FL yeni dosyayı arama dizinine alır
+                if not self._find():
+                    raise DawError("FL Studio'nun tarayıcısında arama yapılamadı. Tarayıcıda ALL sekmesini aç ve yeniden iste.")
+            self._browser()
             self.call("ui.browserSelect")
             self.wait(0.6)
             menus = self.screen.menus()
-            if len(menus) != 1:
-                raise DawError("FL Studio ses menüsünü açmadı.")
+            if len(menus) != 1 or not self.screen.beside_browser(menus[0]):
+                raise DawError("FL Studio beklenen menüyü açmadı; hiçbir şey seçilmedi.")
             self.screen.press(menus[0], DOWN, DOWN, ENTER)  # 1: Send to selected channel, 2: Open in new channel
             for _ in range(10):
                 self.wait(0.5)
                 now = self.call("channels.all")["channels"]
                 if len(now) != len(before):
                     break
-            if len(now) != len(before) + 1 or not str(now[-1]["name"]).startswith(name):
-                raise DawError("FL Studio sesi yeni kanala açmadı.")
+            if len(now) != len(before) + 1 or now[-1]["name"] != HELPER:
+                raise DawError("FL Studio yeni kanalı açmadı.")
         except DawError:
             for menu in self.screen.menus():
                 self.screen.press(menu, ESC)
             raise
         self.screen.clear()
-        self.wait(1)  # önizleme bitsin, sesler üst üste binmesin
+        self.wait(1)
         return now[-1]
