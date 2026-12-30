@@ -44,7 +44,19 @@ class BudgetExceeded(Exception):
     pass
 
 
+def told_path(prompt: str) -> str:
+    """Yalnız projenin yerini söyleyen mesajdaki yol: "proje yolu D:\\Müzik\\Projem" ya da tek başına bir .flp yolu."""
+    m = re.fullmatch(r"""\s*(?P<word>(?:açık\s+)?proje\w*(?:\s+\w+)?\s*[:=]?\s*)?["“']?(?P<path>[a-z]:[\\/][^"”'\n]+?)["”']?[\s.]*""",
+                     prompt, re.I)
+    path = m["path"] if m else ""
+    if ".flp" in path.lower():
+        return path if path.lower().endswith(".flp") else ""  # yoldan sonra başka bir istek var
+    return path if m and m["word"] else ""
+
+
 def _command(prompt: str) -> str:
+    if told_path(prompt):
+        return "path"
     text = " ".join(prompt.strip().lower().replace("i\u0307", "i").split())
     if text == "projelerimi tara":
         return "scan"
@@ -292,6 +304,9 @@ class Engine:
             project, snap, text = ask()
             try:
                 proposal = prompts.parse(text)
+                if (proposal.operations or proposal.audition) and req.mode != Mode.READ_ONLY and \
+                        (why := self.gateway.no_file()):  # uzun plan ve onaydan önce söylenir
+                    return self._finish(rid, S.AWAITING_HUMAN, why)
                 if proposal.listen and not heard:  # çalışma başına bir kez
                     heard = True
                     metrics, feedback = self._hear(run, proposal.listen, metrics, deadline)

@@ -65,6 +65,11 @@ class Store:
                       (pid, title or "Adsız proje", now(), source_key))
             return pid
 
+    def adopt(self, pid: str, old_key: str, new_key: str, title: str) -> None:
+        with self.db.tx() as c:
+            c.execute("UPDATE projects SET source_key=?, title=? WHERE id=? AND source_key=? "
+                      "AND NOT EXISTS (SELECT 1 FROM projects WHERE source_key=?)", (new_key, title, pid, old_key, new_key))
+
     def add_revision(self, pid: str, snap: Snapshot, reason: str, flp_artifact_id: str | None = None) -> dict:
         with self.db.tx() as c:
             p = self.project(pid)
