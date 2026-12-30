@@ -210,13 +210,13 @@ class LoadEffect(Strict):
 
 
 class AddSampleChannel(Strict):
-    """Kütüphanedeki bir sesle yeni sampler kanalı. Yalnız projenin yeni dosya kopyasında yapılabilir."""
+    """Kütüphanedeki bir sesle yeni sampler kanalı. Açık projeye eklenir; arrange_patterns ile aynı plandaysa kopyaya."""
     type: Literal["add_sample_channel"] = "add_sample_channel"
     channel: int = Field(ge=0, description="Son kanaldan sonraki ilk boş numara")
     sample: str = Field(min_length=1, max_length=40, description="SESLER listesindeki kimlik")
     name: str = Field(min_length=1, max_length=64)
     mixer_track: int = Field(ge=0, le=500)
-    cut_self: bool = Field(default=True, description="Yeni nota öncekini keser; davul ve 808 için true")
+    cut_self: bool = Field(default=True, description="Yeni nota öncekini keser; yalnız yeni dosya kopyasında uygulanır")
     file: str = Field(default="", max_length=300)  # sunucu doldurur: sesin adı
 
 
@@ -253,9 +253,9 @@ REQUIRED_CAPABILITY = {
     "add_sample_channel": "sample.load", "arrange_patterns": "playlist.write",
 }
 # Açık projede yapılamaz: böyle bir işlem içeren plan bütünüyle yeni bir proje dosyasına yazılır.
-FILE_ONLY = {"add_sample_channel", "arrange_patterns"}
-IN_FILE = FILE_ONLY | {"create_pattern", "write_notes", "set_mixer_volume", "set_mixer_pan", "set_mixer_mute",
-                       "rename_mixer_track"}
+FILE_ONLY = {"arrange_patterns"}
+IN_FILE = FILE_ONLY | {"add_sample_channel", "create_pattern", "write_notes", "set_mixer_volume", "set_mixer_pan",
+                       "set_mixer_mute", "rename_mixer_track"}
 
 
 # --- ajan sözleşmesi -----------------------------------------------------
