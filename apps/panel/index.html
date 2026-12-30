@@ -64,11 +64,14 @@
           <select id="modeSelect" class="bar-select" aria-label="Çalışma modu"></select>
           <select id="providerSelect" class="bar-select" aria-label="Sağlayıcı"></select>
           <button id="providerLoginBtn" class="btn-secondary btn-compact" type="button" hidden>Giriş yap</button>
+          <span id="modeInfo" class="info" hidden>
+            <button class="btn-info" type="button" aria-label="Otonom mod bilgisi" aria-describedby="modeHint">i</button>
+            <span id="modeHint" class="bubble" role="tooltip"></span>
+          </span>
         </div>
       </div>
       <button id="sendBtn" class="btn-send" type="submit" aria-label="Gönder" title="Gönder"></button>
     </div>
-    <p id="modeHint" class="mode-hint" hidden></p>
   </form>
   <div id="resizeGrip" class="resize-grip" aria-hidden="true" hidden></div>
 </div>

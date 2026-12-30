@@ -80,7 +80,7 @@ class Windows:
         self.u.FindWindowExW.argtypes = (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
         self.u.SetWindowRgn.argtypes = (wintypes.HWND, wintypes.HANDLE, wintypes.BOOL)
         self.g, self.dwm = ctypes.WinDLL("gdi32"), ctypes.WinDLL("dwmapi")
-        self.g.CreateRectRgn.restype = wintypes.HANDLE
+        self.g.CreateRoundRectRgn.restype = wintypes.HANDLE
         self.g.DeleteObject.argtypes = (wintypes.HANDLE,)
         self.scale = self.u.GetDpiForSystem() / 96
 
@@ -131,8 +131,10 @@ class Windows:
         return inner[0] - outer[0], inner[1] - outer[1], inner[2] - outer[0], inner[3] - outer[1]
 
     def cut(self, hwnd: int, box: tuple[int, int, int, int]) -> bool:
-        """Pencerenin yalnız verilen bölümü görünür."""
-        region = self.g.CreateRectRgn(*box)
+        """Pencerenin yalnız verilen bölümü görünür. Windows kesilen pencereyi yuvarlatmaz; aynı 8 piksellik köşe burada verilir."""
+        left, top, right, bottom = box
+        d = round(16 * self.scale)
+        region = self.g.CreateRoundRectRgn(left, top, right + 1, bottom + 1, d, d)
         if self.u.SetWindowRgn(hwnd, region, True):
             for what, off in ((38, 1), (34, -2)):  # Windows 11'in cam arka planı ve kenar çizgisi kesilen bölümde görünmesin
                 self.dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), what, ctypes.byref(ctypes.c_int(off)), 4)
