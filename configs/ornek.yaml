@@ -1,0 +1,19 @@
+# %LOCALAPPDATA%\Auralith\config.yaml. Boş model adı, aracın kendi varsayılanıdır.
+models:
+  producer: {provider: agy, model: ""}
+  mix_engineer: {provider: codex, model: ""}
+  critic: {provider: claude, model: ""}
+  fallbacks: []
+execution:
+  default_mode: collaborative
+  critic_review: false
+  budget: {max_calls: 12, max_revisions: 2, max_seconds: 900}
+privacy:
+  cloud_audio: false
+  allowed_asset_roots: []
+memory:
+  vault_write: true
+  candidate_autopromotion: false
+daw:
+  adapter: fake   # gerçek FL Studio: flmcp
+  project_file: null

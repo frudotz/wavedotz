@@ -1,0 +1,764 @@
+import { btn, el, formatTime, formatValue, richText } from "./dom.js";
+
+export const TERMINAL_STATUSES = new Set(["done", "failed", "cancelled", "awaiting_human"]);
+
+export const MODE_LABELS = {
+  read_only: "Salt okunur",
+  copilot: "Copilot",
+  collaborative: "Birlikte",
+  autonomous: "Otonom",
+};
+
+const ROLE_LABELS = {
+  router: "Yönlendirici",
+  producer: "Prodüktör",
+  mix_engineer: "Miksaj",
+  critic: "Eleştirmen",
+  curator: "Küratör",
+};
+
+const RUN_STATUS_LABELS = {
+  queued: "Sırada",
+  running: "Çalışıyor",
+  awaiting_approval: "Onay bekliyor",
+  awaiting_human: "Müdahale bekliyor",
+  done: "Tamamlandı",
+  failed: "Hata",
+  cancelled: "Durduruldu",
+};
+
+const TASK_STATE_LABELS = {
+  running: "çalışıyor…",
+  done: "tamam",
+  failed: "hata",
+};
+
+const RISK_TEXT = {
+  R0: { label: "Değişiklik yok", text: "Yalnızca okuma, projede değişiklik yok." },
+  R1: { label: "Düşük risk", text: "Küçük ve kolay geri alınabilir ayar değişikliği." },
+  R2: { label: "Orta risk", text: "Kanal, mikser veya pattern yapısında değişiklik." },
+  R3: { label: "Yüksek risk", text: "Kapsamlı değişiklik; uygulamadan önce farkları inceleyin." },
+};
+
+const OP_LABELS = {
+  set_tempo: "Tempo",
+  set_channel_volume: "Kanal sesi",
+  set_channel_pan: "Kanal pan",
+  set_channel_mute: "Kanal susturma",
+  rename_channel: "Kanal adı",
+  route_channel: "Mikser yönlendirme",
+  set_mixer_volume: "Mikser sesi",
+  set_mixer_pan: "Mikser pan",
+  set_mixer_mute: "Mikser susturma",
+  rename_mixer_track: "Mikser adı",
+  create_pattern: "Pattern oluştur",
+  write_notes: "Nota yaz",
+};
+
+const RUBRIC_AREAS = [
+  { key: "melody", label: "Melodi" },
+  { key: "groove", label: "Groove" },
+  { key: "sound", label: "Ses" },
+  { key: "arrangement", label: "Düzenleme" },
+  { key: "mix", label: "Miksaj" },
+  { key: "master", label: "Master" },
+  { key: "originality", label: "Özgünlük" },
+];
+
+const FEEDBACK_DECISIONS = [
+  { value: "approve", label: "Onayla", cls: "btn-primary" },
+  { value: "revise", label: "Revizyon iste", cls: "btn-secondary" },
+  { value: "reject", label: "Reddet", cls: "btn-secondary" },
+  { value: "skip", label: "Atla", cls: "btn-secondary" },
+];
+
+const FEEDBACK_DONE_LABELS = {
+  approve: "Onaylandı",
+  revise: "Revizyon istendi",
+  reject: "Reddedildi",
+  skip: "Atlandı",
+};
+
+function createEmptyRatings() {
+  return {
+    melody: null,
+    groove: null,
+    sound: null,
+    arrangement: null,
+    mix: null,
+    master: null,
+    originality: null,
+  };
+}
+
+export function createRunState(run) {
+  return {
+    run: { ...run },
+    tasks: [],
+    taskIndex: new Map(),
+    operations: [],
+    notices: [],
+    planBusy: false,
+    planError: "",
+    planStale: false,
+    planResolved: null, // "approved" | "rejected" | null
+    budgetLimitHit: false,
+    resultRevisionId: null,
+    feedback: {
+      open: false,
+      busy: false,
+      submitted: false,
+      decision: null,
+      candidate: null,
+      error: "",
+      ratings: createEmptyRatings(),
+      comment: "",
+      genre: "",
+      target: "",
+    },
+  };
+}
+
+export function applyRunEvent(item, event) {
+  const data = event?.data && typeof event.data === "object" ? event.data : {};
+  const type = event?.type || "";
+
+  if (typeof data.calls_used === "number") {
+    item.run.calls_used = data.calls_used;
+  }
+  if (data.budget && typeof data.budget === "object") {
+    item.run.budget = { ...(item.run.budget || {}), ...data.budget };
+  }
+
+  switch (type) {
+    case "run.started":
+      item.run.status = "running";
+      break;
+    case "task.started": {
+      const key = event.task_id || `${data.role || "task"}-${item.tasks.length}`;
+      const existing = item.taskIndex.get(key);
+      if (existing) {
+        existing.state = "running";
+        if (data.provider) existing.provider = data.provider;
+        if (data.message) existing.message = data.message;
+      } else {
+        const entry = {
+          key,
+          role: data.role || "task",
+          provider: data.provider || "",
+          state: "running",
+          message: data.message || "",
+        };
+        item.taskIndex.set(key, entry);
+        item.tasks.push(entry);
+      }
+      break;
+    }
+    case "task.completed": {
+      const key = event.task_id || (item.tasks.length ? item.tasks[item.tasks.length - 1].key : "task");
+      let entry = item.taskIndex.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          role: data.role || "task",
+          provider: data.provider || "",
+          state: "done",
+          message: "",
+        };
+        item.taskIndex.set(key, entry);
+        item.tasks.push(entry);
+      }
+      entry.state = data.error || data.ok === false || data.status === "failed" ? "failed" : "done";
+      if (data.provider) entry.provider = data.provider;
+      if (data.message) entry.message = data.message;
+      if (typeof data.calls_used !== "number" && typeof item.run.calls_used === "number") {
+        item.run.calls_used += 1;
+      }
+      break;
+    }
+    case "plan.ready":
+    case "approval.requested": {
+      if (data.plan && typeof data.plan === "object") {
+        item.run.plan = data.plan;
+      }
+      if (type === "approval.requested" || item.run.plan?.needs_approval) {
+        item.run.status = "awaiting_approval";
+        item.planResolved = null;
+        item.planStale = false;
+        item.planError = "";
+      }
+      break;
+    }
+    case "approval.resolved": {
+      const dec = data.decision;
+      if (dec === "approve" || dec === "approved") {
+        item.planResolved = "approved";
+        item.run.status = "running";
+      } else if (dec === "reject" || dec === "rejected") {
+        item.planResolved = "rejected";
+      }
+      if (data.message) item.notices.push({ kind: "info", text: data.message });
+      break;
+    }
+    case "operation.applied":
+    case "operation.failed": {
+      const ok = type === "operation.applied";
+      const opType = data.op || data.type || data.operation?.type || "işlem";
+      const target = data.target || "";
+      item.operations.push({
+        ok,
+        op: opType,
+        target,
+        before: data.before,
+        after: data.after,
+        message: data.message || data.error || "",
+      });
+      break;
+    }
+    case "checkpoint.created":
+    case "verify.completed":
+    case "render.ready":
+    case "analysis.ready":
+    case "restore.completed":
+      if (data.message) item.notices.push({ kind: "info", text: data.message });
+      break;
+    case "manual_change.detected":
+    case "budget.limit":
+      if (type === "budget.limit") item.budgetLimitHit = true;
+      item.notices.push({
+        kind: "warn",
+        text: data.message || (type === "budget.limit" ? "Bütçe sınırına ulaşıldı." : "DAW içinde el ile değişiklik algılandı."),
+      });
+      break;
+    case "run.completed":
+      item.run.status = "done";
+      if (typeof data.summary === "string") item.run.summary = data.summary;
+      else if (typeof data.message === "string" && !item.run.summary) item.run.summary = data.message;
+      break;
+    case "run.failed":
+      item.run.status = "failed";
+      item.run.error = data.error || data.message || item.run.error || "Çalıştırma başarısız oldu.";
+      break;
+    case "run.cancelled":
+      item.run.status = "cancelled";
+      if (data.message) item.notices.push({ kind: "info", text: data.message });
+      break;
+    default:
+      if (data.message) item.notices.push({ kind: "info", text: data.message });
+      break;
+  }
+}
+
+function opLabel(op) {
+  return OP_LABELS[op] || op || "İşlem";
+}
+
+function sameLabel(a, b) {
+  if (!a || !b) return false;
+  return String(a).trim().toLocaleLowerCase("tr") === String(b).trim().toLocaleLowerCase("tr");
+}
+
+function formatCompactNum(v, decimals = 1) {
+  if (Number.isInteger(v)) return String(v);
+  return String(Number(v.toFixed(decimals)));
+}
+
+export function formatDiffValue(op, value) {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (op === "set_tempo") return `${formatCompactNum(value, 2)} BPM`;
+    if (op === "set_mixer_volume") return `${formatCompactNum(value, 1)} dB`;
+    if (op === "set_channel_volume") return `${Math.round(value * 100)}%`;
+    if (op === "set_channel_pan" || op === "set_mixer_pan") {
+      if (Math.abs(value) < 0.005) return "Merkez";
+      return `${Math.round(Math.abs(value) * 100)}% ${value < 0 ? "sol" : "sağ"}`;
+    }
+    if (op === "route_channel") return `Mikser ${value}`;
+  }
+  return formatValue(value);
+}
+
+function roleLabel(role) {
+  return ROLE_LABELS[role] || role || "Görev";
+}
+
+function renderPlan(slot, item, handlers) {
+  const plan = item.run.plan;
+  if (!plan) {
+    slot.replaceChildren();
+    slot.hidden = true;
+    return;
+  }
+
+  const awaiting =
+    item.run.status === "awaiting_approval" &&
+    plan.needs_approval !== false &&
+    item.planResolved === null;
+
+  const signature = JSON.stringify({
+    id: plan.id,
+    rev: plan.base_revision,
+    risk: plan.risk,
+    summary: plan.proposal?.summary || "",
+    awaiting,
+    busy: item.planBusy,
+    stale: item.planStale,
+    err: item.planError,
+    resolved: item.planResolved,
+    diffLen: Array.isArray(plan.diff) ? plan.diff.length : 0,
+  });
+  if (slot.dataset.sig === signature) return;
+  slot.dataset.sig = signature;
+  slot.hidden = false;
+
+  const card = el("div", awaiting ? "plan-card" : "plan-card resolved");
+
+  const header = el("div", "plan-head");
+  const riskInfo = RISK_TEXT[plan.risk] || { label: "Risk belirtilmedi", text: "" };
+  header.append(
+    el("strong", "plan-title", "Önerilen plan"),
+    el("span", `badge risk-${String(plan.risk || "r0").toLowerCase()}`, riskInfo.label),
+  );
+  card.append(header);
+
+  const summaryText = plan.proposal?.summary || "";
+  if (summaryText) {
+    const sum = el("div", "plan-summary");
+    richText(sum, summaryText);
+    card.append(sum);
+  }
+
+  if (riskInfo.text) {
+    card.append(el("p", "plan-risk-note", riskInfo.text));
+  }
+
+  const diffs = Array.isArray(plan.diff) ? plan.diff : [];
+  const ops = Array.isArray(plan.proposal?.operations) ? plan.proposal.operations : [];
+
+  if (diffs.length) {
+    const list = el("ul", "diff-list");
+    for (const d of diffs) {
+      const li = el("li", "diff-item");
+      const label = opLabel(d.op);
+      const top = el("div", "diff-head");
+      top.append(el("span", "diff-op", label));
+      if (d.target && !sameLabel(label, d.target)) {
+        top.append(el("span", "diff-target", String(d.target)));
+      }
+      const change = el("div", "diff-change");
+      change.append(
+        el("code", "diff-before", formatDiffValue(d.op, d.before)),
+        el("span", "diff-arrow", " → "),
+        el("code", "diff-after", formatDiffValue(d.op, d.after)),
+      );
+      li.append(top, change);
+      list.append(li);
+    }
+    card.append(list);
+  } else if (ops.length) {
+    const list = el("ul", "diff-list");
+    for (const op of ops) {
+      const li = el("li", "diff-item");
+      li.append(el("span", "diff-op", opLabel(op.type)), el("code", "diff-after", formatValue(op)));
+      list.append(li);
+    }
+    card.append(list);
+  }
+
+  const uncertainties = Array.isArray(plan.proposal?.uncertainties)
+    ? plan.proposal.uncertainties.filter(Boolean)
+    : [];
+  if (uncertainties.length) {
+    const box = el("div", "plan-uncertainties");
+    box.append(el("span", "plan-subhead", "Belirsizlikler"));
+    const ul = el("ul");
+    for (const u of uncertainties) ul.append(el("li", "", String(u)));
+    box.append(ul);
+    card.append(box);
+  }
+
+  if (item.planError) {
+    const errEl = el("p", "inline-error", item.planError);
+    errEl.setAttribute("role", "alert");
+    card.append(errEl);
+  }
+
+  if (awaiting) {
+    const meta = el("div", "plan-rev-note", `Temel revizyon: r${plan.base_revision}`);
+    card.append(meta);
+    const actions = el("div", "row plan-actions");
+    const applyBtn = btn(
+      item.planBusy ? "Uygulanıyor…" : "Uygula",
+      () => handlers.onPlanDecision(item, "approve"),
+      "btn-primary",
+      { disabled: item.planBusy || item.planStale },
+    );
+    const rejectBtn = btn(
+      "Reddet",
+      () => handlers.onPlanDecision(item, "reject"),
+      "btn-secondary",
+      { disabled: item.planBusy || item.planStale },
+    );
+    actions.append(applyBtn, rejectBtn);
+    card.append(actions);
+  } else if (item.planResolved) {
+    card.append(
+      el(
+        "p",
+        "plan-status",
+        item.planResolved === "approved" ? "Plan onaylandı ve uygulamaya alındı." : "Plan reddedildi.",
+      ),
+    );
+  }
+
+  slot.replaceChildren(card);
+}
+
+function renderFeedback(slot, item, context, handlers) {
+  const canFeedback =
+    item.run.status === "done" &&
+    Boolean(item.resultRevisionId || (context.isLatestFinished && context.activeRevisionId));
+
+  if (!canFeedback) {
+    slot.replaceChildren();
+    slot.hidden = true;
+    return;
+  }
+
+  const revisionId = item.resultRevisionId || context.activeRevisionId;
+  const fb = item.feedback;
+
+  if (fb.submitted) {
+    const sig = `submitted:${fb.decision}:${fb.candidate?.id || ""}`;
+    if (slot.dataset.sig === sig) return;
+    slot.dataset.sig = sig;
+    slot.hidden = false;
+
+    const doneBox = el("div", "feedback-done");
+    doneBox.append(
+      el(
+        "span",
+        "dim",
+        `Değerlendirme kaydedildi (${FEEDBACK_DONE_LABELS[fb.decision] || fb.decision}).`,
+      ),
+    );
+    if (fb.candidate) {
+      const candRow = el("div", "feedback-candidate");
+      candRow.append(
+        el("span", "", `Yeni tercih adayı: ${fb.candidate.claim}`),
+        btn("Hafızada incele", () => handlers.onOpenMemory(), "btn-secondary"),
+      );
+      doneBox.append(candRow);
+    }
+    slot.replaceChildren(doneBox);
+    return;
+  }
+
+  const sig = `form:${revisionId}:${fb.open}:${fb.busy}:${fb.error}`;
+  // Avoid rebuilding while user interacts inside the open form unless busy/error/open toggled.
+  if (slot.dataset.sig === sig) return;
+  slot.dataset.sig = sig;
+  slot.hidden = false;
+
+  if (!fb.open) {
+    const toggleRow = el("div", "feedback-collapsed");
+    toggleRow.append(
+      btn(
+        "Bu revizyonu değerlendir",
+        () => {
+          fb.open = true;
+          renderFeedback(slot, item, context, handlers);
+        },
+        "btn-secondary",
+      ),
+    );
+    slot.replaceChildren(toggleRow);
+    return;
+  }
+
+  const box = el("div", "feedback-card");
+  const head = el("div", "feedback-head");
+  head.append(
+    el("strong", "", "Revizyon değerlendirmesi"),
+    btn(
+      "Gizle",
+      () => {
+        fb.open = false;
+        renderFeedback(slot, item, context, handlers);
+      },
+      "btn-icon",
+      { "aria-label": "Değerlendirme formunu gizle" },
+    ),
+  );
+  box.append(head);
+
+  const rubric = el("div", "rubric-grid");
+  for (const area of RUBRIC_AREAS) {
+    const row = el("div", "rubric-row");
+    row.append(el("span", "rubric-label", area.label));
+    const group = el("div", "rubric-scores");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", `${area.label} puanı (isteğe bağlı)`);
+
+    const buttons = [];
+    for (let score = 1; score <= 5; score += 1) {
+      const b = btn(
+        String(score),
+        () => {
+          fb.ratings[area.key] = fb.ratings[area.key] === score ? null : score;
+          buttons.forEach((other, idx) => {
+            other.setAttribute("aria-pressed", String(fb.ratings[area.key] === idx + 1));
+          });
+        },
+        "btn-chip",
+        {
+          disabled: fb.busy,
+          "aria-pressed": String(fb.ratings[area.key] === score),
+          "aria-label": `${area.label}: ${score} / 5`,
+        },
+      );
+      buttons.push(b);
+      group.append(b);
+    }
+    row.append(group);
+    rubric.append(row);
+  }
+  box.append(rubric);
+
+  const fields = el("div", "feedback-fields");
+  const commentInput = el("textarea", "field-input");
+  commentInput.rows = 2;
+  commentInput.placeholder = "Yorum (isteğe bağlı)";
+  commentInput.setAttribute("aria-label", "Değerlendirme yorumu");
+  commentInput.value = fb.comment;
+  commentInput.disabled = fb.busy;
+  commentInput.addEventListener("input", () => {
+    fb.comment = commentInput.value;
+  });
+
+  const metaRow = el("div", "field-pair");
+  const genreInput = el("input", "field-input");
+  genreInput.type = "text";
+  genreInput.placeholder = "Tür (isteğe bağlı)";
+  genreInput.setAttribute("aria-label", "Müzik türü");
+  genreInput.value = fb.genre;
+  genreInput.disabled = fb.busy;
+  genreInput.addEventListener("input", () => {
+    fb.genre = genreInput.value;
+  });
+
+  const targetInput = el("input", "field-input");
+  targetInput.type = "text";
+  targetInput.placeholder = "Hedef (isteğe bağlı)";
+  targetInput.setAttribute("aria-label", "Değerlendirme hedefi");
+  targetInput.value = fb.target;
+  targetInput.disabled = fb.busy;
+  targetInput.addEventListener("input", () => {
+    fb.target = targetInput.value;
+  });
+
+  metaRow.append(genreInput, targetInput);
+  fields.append(commentInput, metaRow);
+  box.append(fields);
+
+  if (fb.error) {
+    const err = el("p", "inline-error", fb.error);
+    err.setAttribute("role", "alert");
+    box.append(err);
+  }
+
+  const actions = el("div", "row feedback-actions");
+  for (const dec of FEEDBACK_DECISIONS) {
+    actions.append(
+      btn(
+        fb.busy ? "Gönderiliyor…" : dec.label,
+        () => handlers.onSubmitFeedback(item, revisionId, dec.value),
+        dec.cls,
+        { disabled: fb.busy },
+      ),
+    );
+  }
+  box.append(actions);
+
+  slot.replaceChildren(box);
+}
+
+export function mountOrUpdateRun(container, existingNode, item, context, handlers) {
+  let root = existingNode;
+  if (!root) {
+    root = el("article", "run-entry");
+    root.dataset.runId = item.run.id;
+
+    const userBubble = el("div", "user");
+    const userText = el("div", "user-text");
+    const userMeta = el("div", "user-meta");
+    userBubble.append(userText, userMeta);
+
+    const metaBar = el("div", "run-meta");
+    const tasksSlot = el("div", "run-tasks");
+    const opsSlot = el("div", "run-ops");
+    const noticesSlot = el("div", "run-notices");
+    const planSlot = el("div", "run-plan");
+    const summarySlot = el("div", "assistant");
+    const errorSlot = el("p", "inline-error");
+    errorSlot.hidden = true;
+    const feedbackSlot = el("div", "run-feedback");
+
+    root.append(
+      userBubble,
+      metaBar,
+      tasksSlot,
+      opsSlot,
+      noticesSlot,
+      planSlot,
+      summarySlot,
+      errorSlot,
+      feedbackSlot,
+    );
+    container.append(root);
+  }
+
+  const [
+    userBubble,
+    metaBar,
+    tasksSlot,
+    opsSlot,
+    noticesSlot,
+    planSlot,
+    summarySlot,
+    errorSlot,
+    feedbackSlot,
+  ] = root.children;
+
+  // 1. User prompt bubble
+  const [userText, userMeta] = userBubble.children;
+  if (userText.textContent !== item.run.prompt) {
+    userText.textContent = item.run.prompt;
+  }
+  const metaPieces = [MODE_LABELS[item.run.mode] || item.run.mode];
+  if (typeof item.run.base_revision === "number") metaPieces.push(`r${item.run.base_revision}`);
+  if (item.run.start_at) metaPieces.push(formatTime(item.run.start_at));
+  userMeta.textContent = metaPieces.filter(Boolean).join(" · ");
+
+  // 2. Run status + budget (shown only while running or when limit was reached)
+  const statusText = RUN_STATUS_LABELS[item.run.status] || item.run.status;
+  const maxCalls = item.run.budget?.max_calls;
+  const callsUsed = typeof item.run.calls_used === "number" ? item.run.calls_used : 0;
+  const isRunning = !TERMINAL_STATUSES.has(item.run.status);
+  const limitReached =
+    item.budgetLimitHit || (typeof maxCalls === "number" && callsUsed >= maxCalls);
+  const metaChildren = [el("span", `run-status status-${item.run.status}`, statusText)];
+  if (typeof maxCalls === "number" && (isRunning || limitReached)) {
+    metaChildren.push(
+      el("span", limitReached ? "run-budget warn-text" : "run-budget", `${callsUsed}/${maxCalls} model çağrısı`),
+    );
+  }
+  metaBar.replaceChildren(...metaChildren);
+
+  // 3. Compact task flow
+  if (item.tasks.length) {
+    tasksSlot.hidden = false;
+    tasksSlot.replaceChildren(
+      ...item.tasks.map((t) => {
+        const row = el("div", "task-row");
+        row.append(
+          el("span", `dot dot-${t.state}`),
+          el("span", "task-role", roleLabel(t.role)),
+        );
+        if (t.provider) {
+          const provName = context.providerLabel ? context.providerLabel(t.provider) : t.provider;
+          row.append(el("span", "task-provider", provName));
+        }
+        if (t.message) row.append(el("span", "task-msg", t.message));
+        row.append(el("span", `task-state state-${t.state}`, TASK_STATE_LABELS[t.state] || t.state));
+        return row;
+      }),
+    );
+  } else {
+    tasksSlot.hidden = true;
+    tasksSlot.replaceChildren();
+  }
+
+  // 4. Applied operations
+  if (item.operations.length) {
+    opsSlot.hidden = false;
+    const prevOpen = opsSlot.querySelector("details")?.open ?? item.operations.length <= 4;
+    const details = el("details", "ops-details");
+    details.open = prevOpen;
+    const appliedCount = item.operations.filter((o) => o.ok).length;
+    const failedCount = item.operations.length - appliedCount;
+    const summaryLabel = failedCount
+      ? `Uygulanan işlemler (${appliedCount} tamam, ${failedCount} hata)`
+      : `Uygulanan işlemler (${appliedCount})`;
+    details.append(el("summary", "", summaryLabel));
+
+    const ul = el("ul", "ops-list");
+    for (const op of item.operations) {
+      const li = el("li", "op-item");
+      const label = opLabel(op.op);
+      li.append(
+        el("span", `dot ${op.ok ? "dot-done" : "dot-failed"}`),
+        el("span", "op-name", label),
+      );
+      if (op.target && !sameLabel(label, op.target)) {
+        li.append(el("span", "op-target", op.target));
+      }
+      if (op.ok && (op.before !== undefined || op.after !== undefined)) {
+        li.append(
+          el(
+            "code",
+            "op-change",
+            `${formatDiffValue(op.op, op.before)} → ${formatDiffValue(op.op, op.after)}`,
+          ),
+        );
+      }
+      if (op.message) li.append(el("span", op.ok ? "dim" : "bad-text", op.message));
+      ul.append(li);
+    }
+    details.append(ul);
+    opsSlot.replaceChildren(details);
+  } else {
+    opsSlot.hidden = true;
+    opsSlot.replaceChildren();
+  }
+
+  // 5. Notable notices
+  if (item.notices.length) {
+    noticesSlot.hidden = false;
+    noticesSlot.replaceChildren(
+      ...item.notices.map((n) => el("p", n.kind === "warn" ? "run-notice warn" : "run-notice", n.text)),
+    );
+  } else {
+    noticesSlot.hidden = true;
+    noticesSlot.replaceChildren();
+  }
+
+  // 6. Plan card
+  renderPlan(planSlot, item, handlers);
+
+  // 7. Summary and error
+  if (item.run.summary) {
+    summarySlot.hidden = false;
+    if (summarySlot.dataset.text !== item.run.summary) {
+      summarySlot.dataset.text = item.run.summary;
+      richText(summarySlot, item.run.summary);
+    }
+  } else {
+    summarySlot.hidden = true;
+    summarySlot.dataset.text = "";
+    summarySlot.replaceChildren();
+  }
+
+  if (item.run.error) {
+    errorSlot.hidden = false;
+    errorSlot.textContent = item.run.error;
+  } else {
+    errorSlot.hidden = true;
+    errorSlot.textContent = "";
+  }
+
+  // 8. Feedback widget
+  renderFeedback(feedbackSlot, item, context, handlers);
+
+  return root;
+}

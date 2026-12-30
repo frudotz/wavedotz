@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auralith</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div id="bridgeStatus" class="bridge-status" role="status" aria-label="Köprü durumu">
+      <span id="bridgeDot" class="dot"></span>
+      <span id="bridgeLabel" class="sr-only">Bağlanıyor</span>
+    </div>
+    <div class="project-head">
+      <h1 id="projectTitle">Bağlanıyor…</h1>
+      <span id="projectRev" class="rev-pill" hidden></span>
+    </div>
+    <div class="header-actions">
+      <button id="syncBtn" class="btn-icon" type="button" aria-label="Projeyi eşitle" title="Projeyi eşitle">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-13.66 5.66M4 12a8 8 0 0 1 13.66-5.66"/><path d="M20 6v6h-6M4 18v-6h6"/></svg>
+      </button>
+      <button id="revisionsBtn" class="btn-icon" type="button" aria-label="Revizyonlar" title="Revizyonlar" aria-expanded="false" aria-controls="revisionsSheet">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="8"/></svg>
+      </button>
+      <button id="memoryBtn" class="btn-icon" type="button" aria-label="Hafıza" title="Hafıza" aria-expanded="false" aria-controls="memorySheet">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
+      </button>
+      <button id="settingsBtn" class="btn-icon" type="button" aria-label="Ayarlar" title="Ayarlar" aria-expanded="false" aria-controls="settingsSheet">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="fakeBanner" class="banner banner-warn" role="status" hidden>Deneme modu: gerçek FL Studio bağlı değil</div>
+  <div id="protocolBanner" class="banner banner-error" role="alert" hidden></div>
+
+  <div id="stage">
+    <main id="log" aria-live="polite" aria-label="Sohbet ve çalıştırma akışı"></main>
+    <section id="revisionsSheet" class="sheet" hidden aria-label="Revizyonlar"></section>
+    <section id="memorySheet" class="sheet" hidden aria-label="Hafıza"></section>
+    <section id="settingsSheet" class="sheet" hidden aria-label="Ayarlar"></section>
+  </div>
+
+  <div id="alertBar" class="alert-bar" role="alert" hidden>
+    <span id="alertText"></span>
+    <button id="alertRetryBtn" class="btn-secondary" type="button" hidden>Tekrar dene</button>
+  </div>
+
+  <form id="composer" class="composer">
+    <div id="growWrap" class="grow-wrap" data-value="">
+      <textarea id="promptInput" rows="1" aria-label="Mesaj" placeholder="Projede ne yapayım?"></textarea>
+    </div>
+    <div class="composer-bar">
+      <div class="composer-controls">
+        <select id="modeSelect" class="bar-select" aria-label="Çalışma modu"></select>
+        <select id="providerSelect" class="bar-select" aria-label="Sağlayıcı"></select>
+        <button id="providerLoginBtn" class="btn-secondary btn-compact" type="button" hidden>Giriş yap</button>
+      </div>
+      <button id="sendBtn" class="btn-send" type="submit" aria-label="Gönder" title="Gönder">
+        <svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        <svg class="halt" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+      </button>
+    </div>
+    <p id="modeHint" class="mode-hint" hidden></p>
+  </form>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

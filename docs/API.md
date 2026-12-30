@@ -1,0 +1,60 @@
+# Yerel API sözleşmesi (protokol 1)
+
+- Yalnız `127.0.0.1`. `/v1/health` dışındaki her `/v1` isteği `X-Auralith-Token` başlığı ister. Panel anahtarı `/#t=<anahtar>` parçasından okur.
+- Hata gövdesi: `{"error": {"code": "stale_revision", "message": "Türkçe açıklama"}}`. Kodlar: 401, 403, 404, 409, 422, 503.
+- Panel `health.protocol` değerini kendi sürümüyle karşılaştırır.
+- Tipler: `backend/auralith/core/contracts.py`.
+
+| Method/path | İstek | Yanıt |
+|---|---|---|
+| GET /v1/health | | `{app:"auralith", version, protocol:1, bridge:{name, connected}}` |
+| GET /v1/status | | `{bridge:{name,connected}, providers:[{id,label,installed,signed_in}], project:Project\|null, active_run:Run\|null}` |
+| GET /v1/capabilities | | `{adapter, capabilities:{ad:{support,evidence,fallback}}, autonomous_allowed}` |
+| POST /v1/projects/sync | `{}` | Açık DAW projesini okur, gerekirse yeni revizyon açar: `Project` |
+| GET /v1/projects | | `[Project]` |
+| GET /v1/projects/{id}/snapshot | | `{revision:Revision, snapshot:Snapshot}` |
+| GET /v1/projects/{id}/revisions | | `[Revision]`, yeniden eskiye |
+| POST /v1/runs | `RunRequest` | `Run` (202) |
+| GET /v1/runs?project_id= | | `[Run]`, yeniden eskiye, en çok 50 |
+| GET /v1/runs/{id} | | `Run` |
+| GET /v1/runs/{id}/events?after=SEQ | | SSE. `id:` seq, `data:` Event JSON. Kaldığı yerden tekrar oynatır, run bitince `event: end` yollayıp kapanır |
+| POST /v1/runs/{id}/approve | `{plan_id, revision, decision:"approve"\|"reject"}` | `Run` |
+| POST /v1/runs/{id}/cancel | `{}` | `Run` |
+| POST /v1/revisions/{id}/restore | `{confirm:true}` | `Project` |
+| POST /v1/revisions/{id}/render | `{}` | `Artifact` (analysis dahil) |
+| POST /v1/revisions/{id}/audio | `{path}` | FL'den dışa aktarılan WAV'ı revizyona ekler (izinli klasörden): `Artifact` |
+| GET /v1/mastering/profiles | | `[DeliveryProfile]` |
+| POST /v1/artifacts/{id}/master | `DeliveryProfile` | Yeni master dosyası: `Artifact`; sonuç `analysis.metrics.delivery` |
+| POST /v1/import/scan | `{roots:[yol]}` | İzinli klasörlerde FLP/WAV/MIDI envanteri |
+| POST /v1/import/card | `CardIn` (`services.py`): `{path, genre:[], status:"draft"\|"approved", rights:"unknown"\|"user_authorized", bpm, key, brief, comment, decisions, counterexamples}` | `{note, conflict}`; izinli klasördeki FLP/WAV/MIDI için referans notu |
+| POST /v1/projects/{id}/delete | `{confirm}` | `confirm:false` yalnız etkiyi döner, `true` siler: `{deleted, revisions, runs, files, bytes, feedback, preferences_affected}`. Kullanıcının .flp dosyasına dokunmaz |
+| POST /v1/backup | `{}` | `{path}`; veritabanı, ayar ve notlar (.zip). Geri yükleme: `auralith --restore <zip>` |
+| GET /v1/artifacts?project_id= | | `[Artifact]` |
+| GET /v1/artifacts/{id}/audio | | WAV. `<audio>` başlık gönderemediği için panel fetch + blob URL kullanır |
+| POST /v1/ab | `{a_artifact_id, b_artifact_id}` | `{a_gain_db, b_gain_db, target_lufs}`; seviye eşitleme için |
+| POST /v1/feedback | `FeedbackIn` | `{id, candidate:Preference\|null}` |
+| GET /v1/memory/search?q=&genre= | | `[MemoryHit]` |
+| GET /v1/memory/preferences | | `[Preference]` |
+| POST /v1/memory/preferences/{id}/review | `{decision:"confirm"\|"reject"\|"deprecate"}` | `Preference` |
+| GET /v1/config | | `Config` |
+| PUT /v1/config | `Config` | `Config` |
+| POST /v1/providers/{id}/login | `{}` | `{ok:true}`; CLI'ın kendi giriş penceresi |
+| GET /v1/usage | | `[{provider, model, calls, input_tokens, output_tokens, seconds}]` |
+
+```
+Project  = {id, title, active_revision, active_revision_id, status}
+Revision = {id, project_id, number, parent_id, reason, created_at, snapshot_hash, restorable}
+Run      = {id, project_id, prompt, mode, status, base_revision, summary, error, plan:Plan|null, start_at, end_at,
+            budget:{max_calls,max_revisions,max_seconds}, calls_used}
+Plan     = {id, run_id, base_revision, risk, needs_approval, proposal:Proposal, diff:[{op, target, before, after}]}
+Artifact = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
+```
+
+Run durumları: `queued, running, awaiting_approval, awaiting_human, done, failed, cancelled`.
+
+Olay tipleri: `run.started, task.started, task.completed, plan.ready, approval.requested, approval.resolved,
+checkpoint.created, operation.applied, operation.failed, verify.completed, render.ready, analysis.ready,
+restore.completed, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
+`operation.applied`: `op, target, before, after`. `operation.failed`: `op, target, message`. `plan.ready`: `plan_id, risk`.
+Ölçüm sorunları `analysis.metrics.problems` içindedir.
+`data.message` varsa kullanıcıya gösterilecek kısa Türkçe metindir. `task.*` olaylarında `data.role`, `data.provider`.
