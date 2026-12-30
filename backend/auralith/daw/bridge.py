@@ -36,6 +36,33 @@ def install(pairs: list[tuple[Path, Path]] | None = None) -> list[str]:
     return out
 
 
+def connect() -> list[str]:
+    """loopMIDI portunu açar ve FL'nin yalnız bu porttaki MIDI ayarını yazar; diğer aygıtlara dokunmaz."""
+    from fl_studio_mcp import cli
+    out = [f"loopMIDI: {cli.ensure_loopmidi_port()}"]
+    port = cli.DEFAULT_MIDI_PORT
+    if port.casefold() not in (n.casefold() for n in cli.midi_output_names()):
+        out.append("YAPILACAK: loopMIDI'yi aç, fLMCP portunu gör ve bu komutu yeniden çalıştır.")
+    if _ready(port):
+        out.append("FL Studio MIDI ayarı zaten hazır.")
+    elif cli.fl_is_running():  # FL kapanırken kendi ayarını geri yazar
+        out.append("YAPILACAK: FL Studio'yu kapat ve bu komutu yeniden çalıştır; MIDI ayarı ancak FL kapalıyken kalır.")
+    elif cli.enable_fl_controller(port) and _ready(port):
+        out.append("FL Studio MIDI ayarı yapıldı: fLMCP Bridge.")
+    else:
+        out.append("YAPILACAK: FL Studio'yu bir kez açıp kapat ve bu komutu yeniden çalıştır.")
+    return out
+
+
+def _ready(port: str) -> bool:
+    """Görülen bütün FL sürümlerinde giriş köprü betiğine bağlı mı?"""
+    from fl_studio_mcp import cli
+    rows = cli.fl_midi_inputs()
+    done = {r["fl"] for r in rows if r["port"] == port and r.get("Enabled") == "1" and r.get("Type") == "-3"
+            and r.get("ScriptFolder") == "fLMCP Bridge"}
+    return bool(done) and done == {r["fl"] for r in rows}
+
+
 def remove(pairs: list[tuple[Path, Path]] | None = None) -> list[str]:
     """Yalnız bizim kopyaladığımızla birebir aynı dosyayı siler."""
     out = []

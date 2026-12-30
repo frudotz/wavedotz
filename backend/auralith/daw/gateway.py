@@ -247,19 +247,26 @@ class Gateway:
         return Outcome("prepared", base, len(keys), f"Yeni proje dosyası hazır: {path}\n\nFL Studio'da File > Open ile "
                        "aç. Açık projen ve dosyası değişmedi.")
 
-    def capture(self, seconds: float, start_bar: int | None) -> tuple[dict, Path, float]:
+    def capture(self, seconds: float, start_bar: int | None,
+                project_id: str | None = None) -> tuple[dict, Path, float]:
         """Açık projenin sesini kaydeder: (proje, WAV, başladığı ölçü)."""
         with self.lock:
             if self.capabilities()["audio.capture"].support not in (Support.SUPPORTED, Support.PARTIAL):
                 raise Unavailable("Bu FL bağlantısı ses kaydedemiyor. FL Studio'da WAV olarak dışa aktar.")
             project, _ = self.sync()
+            if project_id and project["id"] != project_id:
+                raise Conflict("FL Studio'da başka bir proje açık; dinlenmedi.")
             folder = self.store.artifact_folder(project["id"]) / project["active_revision_id"]
             folder.mkdir(exist_ok=True)
             path = folder / f"{new_id('kayit')}.wav"
             try:
-                return project, path, self.daw.capture(path, seconds, start_bar)
+                at = self.daw.capture(path, seconds, start_bar)
             except DawError as e:
                 raise Unavailable(str(e)) from e
+            if self.sync()[0]["id"] != project["id"]:
+                path.unlink(missing_ok=True)
+                raise Conflict("Kayıt sırasında başka bir proje açıldı; kayıt silindi.")
+            return project, path, at
 
     def layout(self) -> dict | None:
         with self.lock:

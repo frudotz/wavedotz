@@ -218,7 +218,7 @@ def test_stale_index_rows_are_rebuilt_at_start(studio):
         c.execute("UPDATE memory_docs SET status='confirmed'")
     assert not any(h.status == "confirmed" for h in st.s.recall("karanlık akor"))
     st.s.start()
-    assert [h.status for h in st.s.index.search("karanlık akor")] == ["note"]
+    assert [h.status for h in st.s.index.search("karanlık akor") if h.path.endswith("/n.md")] == ["note"]
 
 
 def test_open_feedback_note_stops_delete(studio, monkeypatch):

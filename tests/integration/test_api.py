@@ -209,3 +209,24 @@ def test_praise_right_after_a_change_saves(studio):
     st.s.daw.state.dirty = True
     run = st.run("çok iyi oldu")
     assert "kaydedildi" in run["summary"] and "project.saved" in st.types(run) and not st.s.daw.state.dirty
+
+
+def test_chat_comments_teach_the_next_request(studio):
+    change = {"summary": "808'i kısar", "operations": [{"type": "set_mixer_volume", "track": 4, "volume_db": -2}]}
+    st = studio(change, {"summary": "Anladım", "verdict": "disliked", "operations": []}, {"summary": "x", "operations": []},
+                {"summary": "x", "verdict": "liked", "operations": []})
+    st.run("808 seviyesini düşür")
+    run = st.run("beğenmedim, bas çok ölmüş")
+    assert "memory.learned" in st.types(run)
+    st.run("bambaşka bir beat yap")  # sözcükleri tutmasa da son yorumlar hatırlanır
+
+    def memory(prompt):
+        return prompt.partition("HAFIZA (confirmed")[2].partition("\n\n")[0]
+    assert "bas çok ölmüş" in memory(st.model.prompts[2])
+    [p] = st.http.get("/v1/memory/preferences").json()
+    assert p["status"] == "candidate" and "808'i kısar" in p["claim"]
+    assert any("bas çok ölmüş" in f.read_text(encoding="utf-8") for f in (st.s.home / "ProducerVault").rglob("*.md"))
+    st.http.post(f"/v1/memory/preferences/{p['id']}/review", json={"decision": "reject"})
+    st.run("genel bir övgü")  # son çalışma projeyi değiştirmedi: öğrenilecek bir şey yok
+    assert "bas çok ölmüş" not in memory(st.model.prompts[3])
+    assert len(st.http.get("/v1/memory/preferences").json()) == 1

@@ -26,6 +26,7 @@ from .locking import fl_writer
 from .memory.feedback import Feedback
 from .memory.importer import Entry, create_project_card, scan
 from .memory.index import Index, normalize
+from .memory import starter
 from .memory.preferences import Preferences
 from .memory.vault import Vault
 from .orchestrator.engine import Engine
@@ -83,7 +84,7 @@ class Services:
             self.daw.find_sample = self.library.file
         self.open_folder: Callable[[str], None] = getattr(os, "startfile", lambda p: None)
         self.engine = Engine(self.store, self.gateway, self.providers, lambda: self.config, self.recall,
-                             self.library)
+                             self.library, self.learn)
         self._open_vault()
         self.last_seen = time.time()
         self.stopping = threading.Event()
@@ -106,6 +107,11 @@ class Services:
         self._start_memory()
 
     def _start_memory(self) -> None:
+        if self.config.memory.vault_write:
+            try:
+                starter.seed(self.vault, self.home / "seeds.json")
+            except (AuralithError, OSError, ValueError):
+                log.exception("başlangıç notları yazılamadı")
         self.index.rebuild()  # dizinleme kuralı sürümle değişmiş olabilir
         if self.config.memory.vault_write:
             self.scheduler.start()
@@ -148,6 +154,11 @@ class Services:
             self.scheduler.stop()
             self._open_vault()
             self._start_memory()
+        if new.memory.vault_write and (new.ui.producer_name, new.vault_path) != (old.ui.producer_name, old.vault_path):
+            try:
+                starter.set_name(self.vault, new.ui.producer_name.strip())
+            except (AuralithError, OSError, ValueError):
+                log.exception("kimlik notu yazılamadı")
 
     def provider_status(self) -> list[dict]:
         """CLI durum komutları yavaştır; 60 saniye saklanır, ilk istek bekletilmez."""
@@ -167,6 +178,8 @@ class Services:
         try:
             self.index.reindex()  # kullanıcı notu düzenlemiş ya da erişimi kapatmış olabilir
             text = normalize(query)
+            taste = {r["note_id"] for r in self.db.all(
+                "SELECT note_id FROM memory_docs WHERE status IN ('candidate','validated')")}
             shown = {r["note_id"] for r in self.db.all("SELECT note_id FROM memory_docs WHERE status='confirmed'")}
 
             def applies(p) -> bool:  # kapsamlı tercih yalnız istek o türü ya da aşamayı anıyorsa
@@ -187,10 +200,36 @@ class Services:
                 if p is None:
                     return h.status != "confirmed"
                 return p.status == h.status and (p.status != PreferenceStatus.CONFIRMED or applies(p))
-            return (confirmed + [h for h in self.index.search(query) if h.note_id not in known and usable(h)])[:6]
+            fresh = [MemoryHit(note_id=p.id, version=p.version, kind="preference", status=p.status,
+                               snippet=p.claim[:400], score=1, path="")
+                     for p in sorted(known_prefs.values(), key=lambda p: p.updated_at, reverse=True)
+                     if p.status in (PreferenceStatus.CANDIDATE, PreferenceStatus.VALIDATED)
+                     and p.id in taste and applies(p)][:4]
+            known |= {h.note_id for h in fresh}
+            me = starter.identity(self.vault)
+            return ([me] if me else []) + (confirmed + fresh + [h for h in self.index.search(query)
+                                         if h.note_id not in known and usable(h)
+                                         and h.path != starter.IDENTITY])[:10]
         except Exception:
             log.exception("hafıza okunamadı")  # hafıza olmadan da çalışılır
             return []
+
+    def learn(self, last: dict, verdict: str, said: str) -> str | None:
+        """Sohbetteki beğeni ya da itirazı, neyle ilgili olduğuyla birlikte Obsidian'a aday tercih olarak yazar."""
+        if not self.config.memory.vault_write or not last["result_revision_id"]:
+            return None
+        try:
+            what = " ".join(last["plan"]["proposal"]["summary"].split())[:300]
+            fid = self.feedbacks.record(FeedbackIn(
+                revision_id=last["result_revision_id"], decision="approve" if verdict == "liked" else "revise",
+                comment=f"Kullanıcı {'beğendi' if verdict == 'liked' else 'beğenmedi'}: \"{said[:400]}\". Değişiklik: {what}"))
+            candidate = self.feedbacks.curate(fid)
+            if candidate:
+                self.preferences.validate(candidate.id)
+            return "Yorumun hafızaya not edildi."
+        except Exception:
+            log.exception("yorum hafızaya yazılamadı")  # hafıza olmadan da çalışılır
+            return None
 
     def feedback(self, f: FeedbackIn) -> dict:
         fid = self.feedbacks.record(f)
