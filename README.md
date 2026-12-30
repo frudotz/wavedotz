@@ -18,15 +18,19 @@ FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini y
 
 ## Kurulum
 
-Windows 11, [git](https://git-scm.com), [uv](https://docs.astral.sh/uv/) ve en az bir model aracı (Antigravity, Codex veya Claude Code) gerekir.
+Windows 11, [git](https://git-scm.com) ve en az bir model aracı (Antigravity, Codex veya Claude Code) gerekir. Önerilen yol otomatik kurulumdur; eksikse `uv` ve `loopMIDI`'yi `winget` ile kurar, FL Studio köprüsünü ve MIDI ayarını hazırlar (FL Studio kapalı olmalı).
 
 ```powershell
 git clone https://github.com/frudotz/auralith
 cd auralith
-powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 ```
 
-Başlat menüsünden **Auralith** ile aç. İlk açılışta deneme DAW'ı kullanılır, FL Studio'ya dokunulmaz. Gerçek bağlantı için: [FL Studio kurulumu](docs/setup/fl-studio.md). Kullanım: [kılavuz](docs/setup/kullanim.md). Kaldırma: `scripts\uninstall.ps1` (kayıtların silinmez).
+Kurulumu bir yapay zekâ ajanına yaptırıyorsan şu kılavuzu ver: [Yapay zekâ ile kurulum](docs/setup/yapay-zeka-kurulumu.md).
+
+Yalnız deneme moduyla (FL Studio'ya dokunmadan, kurulu [uv](https://docs.astral.sh/uv/) ile) kurmak için `-Auto` olmadan `scripts\install.ps1` çalıştır. Elle köprü kurulumu: [FL Studio kurulumu](docs/setup/fl-studio.md).
+
+Başlat menüsünden **Auralith** ile aç (FL Studio açılınca sohbet balonu kendiliğinden de gelir). Kullanım: [kılavuz](docs/setup/kullanim.md). Kaldırma: `scripts\uninstall.ps1` (kayıtların, notların ve FL projelerin silinmez).
 
 Yeni sürümler panelden kurulur (**Ayarlar > Sürüm**). Notların, kayıtların ve kodda yaptığın değişiklikler korunur.
 
