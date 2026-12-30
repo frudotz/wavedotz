@@ -23,6 +23,7 @@ Durum: kabul, 2026-12-30. FL Studio 26.2.3 ile `tests/e2e/test_real_fl.py` geçt
 - Kanala sample ya da enstrüman yükleyen bir API yoktur.
 - FL, vuruş şiddetini kaydederken 1/128 adıma yuvarlar. Yazılan ve okunan notalar bu payla, kalan alanlar birebir karşılaştırılır; fark varsa nota geri alınmaz ve kullanıcıya bırakılır.
 - Piyano rulosu açıkken seçilen kanala geçmez; nota betiği eski kanalı okur ve oraya yazardı. Her nota işleminden önce pencere kapatılır, kapandığı doğrulanır ve hedef kanalla yeniden açılır. Kapanmazsa yazılmaz.
+- Yazmak için proje kaydedilmiş olmak zorunda değildir (kullanıcı kararı). Kontrol noktası son kaydın kopyası ve canlı alanlardır; hiç kaydedilmemiş bir revizyona sonradan dönülemez. Nota değiştiren planda hedef notalar plan hazırlanırken okunur; onaya kadar değişirse plan uygulanmaz. Bu iki kural yukarıdaki kaydedilmiş dosya izi kuralının yerine geçer.
 - FL, açık projenin tam yolunu bildirmez. Aynı adda birden çok proje bulunursa yazma reddedilir; projeyi farklı adla kaydetmek gerekir.
 
 **Efekt ekleme.** Onaylanan plan, plugin'in kayıt dosyasının göreli yolunu ve özetini taşır. Dosya onaydan sonra değiştiyse efekt yüklenmez.

@@ -723,6 +723,7 @@ async function handleSubmitFeedback(item, revisionId, decision) {
     fb.submitted = true;
     fb.decision = decision;
     fb.candidate = res?.candidate || null;
+    fb.saved = res?.saved || "";
   } catch (err) {
     fb.error = err.message || "Değerlendirme gönderilemedi.";
   } finally {
