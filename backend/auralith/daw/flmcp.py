@@ -254,7 +254,8 @@ class FlMcpDaw:
         self._proven: tuple[Path, Path | None] | None = None  # içeriği canlı projeyle eşleşmiş dosya, o anki ayar
         self._live: list[str] = []  # kanıtlanan projenin son okunan kanal adları
         self._looks: dict[Path, tuple] = {}  # dosya -> (izi, kanal adları, tempo)
-        self._searched: tuple[str, float] = ("", 0.0)
+        self._searched: tuple[Any, float] = (None, 0.0)
+        self.seen_before: Callable[[], list[Path]] = lambda: []  # önceki oturumlarda içeriği kanıtlananlar (Services bağlar)
         self.roll_visible, self.relaunch, self.reload = roll_visible, relaunch, self._reload
         # Bu oturumda yaptığımız ve alan alan geri yazılamayan adımlar, sırayla:
         # [notes, pattern, kanal, eski notalar, yazdığımızın özeti] | [pattern, no] | [channel] | [effect]
@@ -361,15 +362,16 @@ class FlMcpDaw:
             return bool(f and f.name.casefold() == name.casefold() and f.is_file())
         known = self._proven[0] if self._proven and self._proven[1] == self.project_file else None
         told = [f for f in (known, self.project_file) if usable(f)]
-        hits = {os.path.normcase(f): f for f in [*self.find(name), *told]}
+        past = [f for f in self.seen_before() if usable(f)]
+        hits = {os.path.normcase(f): f for f in [*self.find(name), *past, *told]}
 
         def fits(f: Path) -> bool:
             seen = self._look(f)
             return bool(seen) and seen[0] == channels and (dirty or abs(seen[1] - tempo) < 0.01)
         same = [f for f in hits.values() if fits(f)]
-        if not same and (self._searched[0] != name or time.monotonic() - self._searched[1] > 60):
+        if not same and (self._searched[0] != (name, channels) or time.monotonic() - self._searched[1] > 60):
             same = [f for f in self.nearby(name) if fits(f)]
-            self._searched = (name, time.monotonic())
+            self._searched = ((name, channels), time.monotonic())
         found = same[0] if len(same) == 1 else next((f for f in told if f in same), None)
         if found:
             self._proven, self._live = (found, self.project_file), channels
@@ -385,7 +387,7 @@ class FlMcpDaw:
             self._live = channels
             return known
         near = [f for f in hits.values() if (seen := self._look(f)) and seen[0] and set(seen[0]) <= set(channels)]
-        return near[0] if len(near) == 1 and (len(hits) == 1 or near[0] in told) else None
+        return near[0] if len(near) == 1 and (len(hits) == 1 or near[0] in (*told, *past)) else None
 
     def no_file(self) -> str:
         """Değişiklik için gereken proje dosyası bilinmiyorsa kullanıcıya söylenecek söz."""
