@@ -65,6 +65,12 @@ class Store:
                       (pid, title or "Adsız proje", now(), source_key))
             return pid
 
+    def project_files(self, daw: str) -> list[Path]:
+        """Bu bağlantıyla açılmış, dosyası bilinen projeler."""
+        keys = [r["source_key"].removeprefix(f"{daw}:") for r in self.db.all("SELECT source_key FROM projects")
+                if r["source_key"].startswith(f"{daw}:")]
+        return [Path(k) for k in keys if not k.startswith("kaydedilmemis:")]
+
     def adopt(self, pid: str, old_key: str, new_key: str, title: str) -> None:
         with self.db.tx() as c:
             c.execute("UPDATE projects SET source_key=?, title=? WHERE id=? AND source_key=? "
