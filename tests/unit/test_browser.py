@@ -49,7 +49,7 @@ class FakeFL:
     def press(self, menu, *keys):
         self.keys.append((menu, *keys))
         self.menu = []
-        if keys == (browser.DOWN, browser.DOWN, browser.ENTER) and self.works:
+        if keys == (browser.HOME, browser.DOWN, browser.ENTER) and self.works:
             self.channels.append({"name": browser.HELPER})
             self.front = "channel"  # FL eklenen kanalın penceresini öne getirir
 
@@ -113,3 +113,18 @@ def test_adding_a_sound_edits_the_open_project_unless_the_playlist_changes():
     assert ops.file_plan(Proposal.model_validate({"summary": "x", "operations": [add, clips]}))
     with pytest.raises(Exception, match="bütün projeyi"):
         ops.check_scope(live.operations[0], Scope(channels=[1]))
+
+
+def test_script_menu_is_counted_from_the_end_whatever_the_mouse_points_at():
+    from fl_studio_mcp import fl_windows
+
+    from auralith.daw.flmcp import _count_from_the_end
+    up, end, enter, esc = browser.UP, browser.END, browser.ENTER, browser.ESC
+    assert browser.from_the_end([up, up, up, enter]) == [end, up, up, enter]
+    assert browser.from_the_end([up, enter]) == [end, enter] and browser.from_the_end([esc]) == [esc]
+    _count_from_the_end()
+    _count_from_the_end()
+    sent = []
+    screen = type("U", (), {"PostMessageW": lambda self, h, m, vk, x: m == fl_windows.WM_KEYDOWN and sent.append(vk)})()
+    fl_windows._post_keys(screen, 1, [up, up, enter])
+    assert sent == [end, up, enter]
