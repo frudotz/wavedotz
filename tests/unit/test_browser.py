@@ -1,5 +1,8 @@
 """Tarayıcıdan ses ekleme. FL taklittir; gerçek FL Studio kanıtı değildir."""
+import struct
+
 import pytest
+from fl_studio_mcp import flp_parser, flp_writer
 
 from auralith.core.contracts import Proposal, Scope
 from auralith.daw import browser, ops
@@ -7,27 +10,28 @@ from auralith.daw.base import DawError
 
 
 class FakeFL:
-    """Köprü ve pencereler birlikte: yazılan ad tek sonuç verir, menünün ikinci satırı kanal açar."""
+    """Köprü ve pencereler birlikte. Kayıt, tarayıcı yenilenene kadar aramada çıkmaz."""
 
-    def __init__(self, files, leftover="", playing=False, works=True):
-        self.files, self.box, self.playing, self.works = files, leftover, playing, works
-        self.channels, self.menu, self.keys, self.steps, self.refreshed = [{"name": "Kick"}], [], [], 0, 0
+    def __init__(self, leftover="", playing=False, works=True, wrong_menu=False, indexed=False):
+        self.box, self.playing, self.works, self.wrong, self.indexed = leftover, playing, works, wrong_menu, indexed
+        self.channels, self.menu, self.keys, self.steps, self.front, self.refreshed = [{"name": "Kick"}], [], [], 0, "", 0
 
     def call(self, action, **p):
         if action == "transport.status":
             return {"is_playing": self.playing}
         if action == "channels.all":
             return {"channels": list(self.channels)}
+        if action == "ui.showWindow":
+            self.front = p["name"]
         if action == "ui.browserNavigate":
             self.steps += p["direction"] != 0
-            hit = next((f for f in self.files if self.box and f.startswith(self.box)), None)
-            return {"caption": hit or "User data", "file_type": browser.AUDIO if hit else -100}
+            return {"caption": f"{browser.HELPER}.fst" if self.indexed and self.box == browser.HELPER else ""}
         if action == "ui.browserSelect":
-            self.menu = [1]
+            self.menu = ["item" if self.front == "browser" and not self.wrong else "FILE"]
         return {"ok": True}
 
     def refresh(self):
-        self.refreshed += 1
+        self.refreshed, self.indexed = self.refreshed + 1, True
 
     def type(self, text):
         self.box += text
@@ -39,54 +43,66 @@ class FakeFL:
     def menus(self):
         return list(self.menu)
 
+    def beside_browser(self, menu):
+        return menu == "item"
+
     def press(self, menu, *keys):
-        self.keys += keys
+        self.keys.append((menu, *keys))
         self.menu = []
         if keys == (browser.DOWN, browser.DOWN, browser.ENTER) and self.works:
-            self.channels.append({"name": next(f for f in self.files if f.startswith(self.box)).removesuffix(".wav")})
+            self.channels.append({"name": browser.HELPER})
+            self.front = "channel"  # FL eklenen kanalın penceresini öne getirir
 
 
-def loader(fl):
-    return browser.SampleLoader(fl.call, fl, lambda _: None)
+def loader(fl, root):
+    return browser.ChannelLoader(fl.call, root, fl, lambda _: None)
 
 
-def test_sound_is_searched_not_browsed():
-    fl = FakeFL(["auralithabc Clap.wav", "auralithxyz Snare.wav"])
-    assert loader(fl).load("auralithabc")["name"] == "auralithabc Clap"
-    assert fl.steps == 0 and fl.box == "" and len(fl.channels) == 2
+def test_two_channels_need_one_refresh_and_no_browsing(tmp_path):
+    fl = FakeFL()
+    run = loader(fl, tmp_path)
+    run.load(b"bir")
+    fl.channels[-1]["name"] = "Clap"
+    run.load(b"iki")
+    assert len(fl.channels) == 3 and fl.refreshed == 1 and fl.steps == 0 and fl.box == ""
+    assert [f.name for f in (tmp_path / browser.FOLDER).iterdir()] == ["auralithkanal.fst"] and run.file.read_bytes() == b"iki"
 
 
-def test_text_left_in_the_search_box_is_cleared_once():
-    fl = FakeFL(["auralithabc Clap.wav"], leftover="kick")
-    loader(fl).load("auralithabc")
+def test_text_left_in_the_search_box_is_cleared(tmp_path):
+    fl = FakeFL(leftover="kick", indexed=True)
+    loader(fl, tmp_path).load(b"x")
     assert len(fl.channels) == 2
 
 
-def test_wrong_selection_never_opens_a_menu():
-    fl = FakeFL([])
-    with pytest.raises(DawError, match="bulunamadı"):
-        loader(fl).load("auralithabc")
-    assert not fl.keys and len(fl.channels) == 1
+def test_no_choice_is_made_in_another_menu(tmp_path):
+    fl = FakeFL(wrong_menu=True, indexed=True)
+    with pytest.raises(DawError, match="hiçbir şey seçilmedi"):
+        loader(fl, tmp_path).load(b"x")
+    assert fl.keys == [("FILE", browser.ESC)] and len(fl.channels) == 1
 
 
-def test_nothing_is_touched_while_the_song_plays():
-    fl = FakeFL(["auralithabc Clap.wav"], playing=True)
+def test_nothing_is_touched_while_the_song_plays(tmp_path):
+    fl = FakeFL(playing=True)
     with pytest.raises(DawError, match="durdur"):
-        loader(fl).load("auralithabc")
-    assert fl.box == "" and not fl.keys
+        loader(fl, tmp_path).load(b"x")
+    assert fl.box == "" and not fl.keys and not list(tmp_path.iterdir())
 
 
-def test_missing_channel_is_reported():
+def test_missing_channel_is_reported(tmp_path):
     with pytest.raises(DawError, match="açmadı"):
-        loader(FakeFL(["auralithabc Clap.wav"], works=False)).load("auralithabc")
+        loader(FakeFL(works=False, indexed=True), tmp_path).load(b"x")
 
 
-def test_staged_copy_is_made_once_and_source_stays(tmp_path):
-    src = tmp_path / "Benim $ Clap.WAV"
-    src.write_bytes(b"ses")
-    assert browser.stage([src, src], tmp_path / "fl") and not browser.stage([src], tmp_path / "fl")
-    [copy] = (tmp_path / "fl" / browser.FOLDER).iterdir()
-    assert copy.name.startswith(browser.token(src) + " ") and copy.suffix == ".wav" and src.read_bytes() == b"ses"
+def test_preset_points_to_the_original_sound(tmp_path):
+    enc = flp_writer._encode_event
+    body = enc(199, b"11.0.4\0") + enc(21, 0) + enc(132, 0) + enc(192, b"Sampler\0")
+    template = b"FLhd" + struct.pack("<IHHH", 6, 0x20, 1, 96) + b"FLdt" + struct.pack("<I", len(body)) + body
+    out = browser.sampler(template, tmp_path / "Şarkı Clap.wav", 16, True)
+    events = {k: bytes(raw) for k, _, raw in flp_parser._iter_raw_events(memoryview(out[22:]))}
+    assert struct.unpack("<I", out[18:22])[0] == len(out) - 22 and events[132] == enc(132, 17 << 16 | 17)
+    assert f"{tmp_path / 'Şarkı Clap.wav'}".encode("utf-16-le") in events[196] and 192 not in events
+    with pytest.raises(DawError):
+        browser.sampler(b"bozuk", tmp_path, 0, True)
 
 
 def test_adding_a_sound_edits_the_open_project_unless_the_playlist_changes():

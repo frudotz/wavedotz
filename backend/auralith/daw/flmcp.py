@@ -37,6 +37,7 @@ from . import browser, flp_file, ops
 from .base import DawDirty, DawDisconnected, DawError
 
 OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
+SAMPLER = Path("Data/Patches/Plugin database/Generators/Sampler/Sampler.fst")
 NOTE_EXTRA = ("velocity", "pan", "release", "fcut", "fres", "color", "pitchofs", "slide", "porta", "muted")
 LOST = re.compile(r"unavailable|status unknown|timed out|no response", re.I)
 NO_FILE = ("Açık projenin dosyası belirlenemedi. Yeni kaydedildiyse Ayarlar'dan yolunu yaz. Aynı adda başka projen "
@@ -315,25 +316,26 @@ class FlMcpDaw:
         return None
 
     def stage(self, operations: list[Operation]) -> None:
-        """Eklenecek sesleri bir kez, yazma başlamadan hazırlar."""
+        """Yazma başlamadan ses eklemenin mümkün olduğunu doğrular."""
         picks = [op.sample for op in operations if op.type == "add_sample_channel"]
         if not picks:
             return
         with self._lock:
             self._same_project()
-            if not self.find_sample:
-                raise DawError("Ses kütüphanesi bağlı değil.")
-            self.loader = self.loader or browser.SampleLoader(self._call)
+            if not self.find_sample or not self.fl_dir:
+                raise DawError("Ses kütüphanesi ya da FL Studio'nun kurulum klasörü bulunamadı.")
+            if any(not self.find_sample(p).is_file() for p in picks) or not (self.fl_dir / SAMPLER).is_file():
+                raise DawError("Seçilen ses ya da FL Studio'nun Sampler kaydı diskte yok.")
+            self.loader = self.loader or browser.ChannelLoader(self._call, fl_paths.user_dir())
             self.loader.ready()
-            if browser.stage([self.find_sample(p) for p in picks], fl_paths.user_dir()):
-                self.loader.refresh()
 
     def _add_sample(self, op: AddSampleChannel) -> None:
-        if not self.loader or not self.find_sample:
+        if not self.loader or not self.find_sample or not self.fl_dir:
             raise DawError("Ses hazırlanmadı; yeniden iste.")
         if len(self._call("channels.all")["channels"]) != op.channel:
             raise DawError("Kanal sayısı bu sırada değişti; ses eklenmedi.")
-        self.loader.load(browser.token(self.find_sample(op.sample)))
+        self.loader.load(browser.sampler((self.fl_dir / SAMPLER).read_bytes(), self.find_sample(op.sample),
+                                         op.channel, op.cut_self))
         self._loaded += 1
         self._call("channels.setName", index=op.channel, name=op.name)
         self._call("channels.routeToMixer", index=op.channel, mixer_track=op.mixer_track)
