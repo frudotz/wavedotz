@@ -18,15 +18,16 @@ class Bridge:
         self.mx = [dict(index=i, name=f"Insert {i}" if i else "Master", volume_db=0.0, pan=0.0, is_muted=False,
                         sends=[0] if i else None, slots=[]) for i in range(127)]
         self.pats = {1: "Pattern 1"}
-        self.notes = {(1, 0): [dict(midi=36, time_quarters=0.0, duration_quarters=1.0, velocity=.8, pan=.2, color=3,
+        self.notes = {(1, 0): [dict(midi=36, time_quarters=0.0, duration_quarters=1.0, velocity=.796875, pan=.2, color=3,
                                     slide=True, porta=False, muted=False, pitchofs=7, release=.4, fcut=.6, fres=.3)]}
         self.lie = False
         self.asleep = False
+        self.shown_as = "Pro-Q 3 (FabFilter)"
 
     def is_connected(self):
         return self.up and not self.asleep
 
-    def call(self, action, **p):
+    def call(self, action, /, **p):
         if not self.up:
             raise RuntimeError(f"{action}: bridge unavailable")
         area, name = action.split(".")
@@ -46,6 +47,10 @@ class Bridge:
             self.tempo = p["bpm"]
         elif action == "patterns.rename":
             self.pats[p["index"]] = p["name"]
+        elif action == "mixer.loadEffect":
+            slots = self.mx[p["track"]]["slots"]
+            slots.append({"slot": len(slots), "name": self.shown_as})
+            return {"ok": True, "loaded": [slots[-1]]}
         else:
             row = (self.ch[p["index"]] if area == "channels" else self.mx[p["track"]])
             key, arg = {"setVolume": ("volume", "volume"), "setVolumeDb": ("volume_db", "db"), "setPan": ("pan", "pan"),
@@ -66,7 +71,11 @@ class Bridge:
                 self.notes[key] = [{**plain, **{k: v for k, v in n.items() if k not in ("time", "duration")},
                                     "midi": n["midi"] + self.lie, "time_quarters": n["time"],
                                     "duration_quarters": n["duration"]} for n in a["notes"]]
-        return {"ok": True, "state": {"notes": [dict(n) for n in self.notes.get(key, [])]}}
+        out = {"ok": True, "state": {"notes": [dict(n) for n in self.notes.get(key, [])]}}
+        for n in self.notes.get(key, []):  # gerçek FL 26.2.3: betik ham değeri, sonraki okuma 1/128 adımı görür
+            if "velocity" in n:
+                n["velocity"] = round(n["velocity"] * 128) / 128
+        return out
 
 
 @pytest.fixture
@@ -100,7 +109,7 @@ def test_writes_and_never_touches_source_file(fl):
     assert out.status == "applied", out
     assert (b.tempo, b.mx[2]["volume_db"], b.ch[0]["fx_track"]) == (150, -4, 9)
     [n] = b.notes[(1, 0)]
-    assert (n["midi"], n["time_quarters"], n["duration_quarters"], n["velocity"]) == (40, .5, .25, .6) and flp.read_bytes() == b"FLhd-v1"
+    assert (n["midi"], n["time_quarters"], n["duration_quarters"], n["velocity"]) == (40, .5, .25, 77 / 128) and flp.read_bytes() == b"FLhd-v1"
 
 
 def test_unsaved_or_unknown_project_blocks_writing(fl):
@@ -110,12 +119,12 @@ def test_unsaved_or_unknown_project_blocks_writing(fl):
         execute(gw, {"type": "set_tempo", "bpm": 150})
     b.dirty = False
     gw.daw.window_name = lambda: "baska.flp"
-    with pytest.raises(Unavailable, match="dosyası bulunamadı"):
+    with pytest.raises(Unavailable, match="dosyası belirlenemedi"):
         execute(gw, {"type": "set_tempo", "bpm": 150})
     assert b.tempo == 140
 
 
-def test_wrong_notes_roll_back_with_earlier_operations(fl):
+def test_unexpected_notes_after_write_need_human(fl):
     b, gw, _ = fl
     before = [dict(n) for n in b.notes[(1, 0)]]
     real = gw.daw.piano_roll
@@ -125,8 +134,8 @@ def test_wrong_notes_roll_back_with_earlier_operations(fl):
         return real(actions, **k)
     gw.daw.piano_roll = lie_once
     out = execute(gw, {"type": "set_tempo", "bpm": 150}, NOTES)
-    assert out.status == "restored", out
-    assert b.tempo == 140 and b.notes[(1, 0)] == before  # pan, renk, slide… dahil
+    # fark kullanıcının notası da olabilir: kendiliğinden silinmez
+    assert out.status == "needs_human" and b.notes[(1, 0)] != before, out
 
 
 def test_ambiguous_project_name_is_never_guessed(fl):
@@ -134,6 +143,9 @@ def test_ambiguous_project_name_is_never_guessed(fl):
     gw.daw.project_file = None
     gw.daw.find = lambda name: [flp, flp.parent / "x" / "sarki.flp"]
     assert gw.daw.snapshot().path is None
+    gw.daw.project_file = flp  # ayar da hangisinin açık olduğunu kanıtlamaz
+    assert gw.daw.snapshot().path is None
+    gw.daw.project_file = None
     gw.daw.find = lambda name: [flp]
     assert gw.daw.snapshot().path == str(flp)
 
@@ -152,7 +164,7 @@ def test_project_switch_mid_run_needs_human(fl):
     b, gw, flp = fl
     other = flp.with_name("baska.flp")
     other.write_bytes(b"FLhd-x")
-    gw.daw.find = lambda name: [other]
+    gw.daw.find = lambda name: [other] if name == other.name else []
     real = gw.daw.client.call
 
     def switch(action, **p):
@@ -300,9 +312,9 @@ def after(b, action, then):
     """Köprü çağrısından hemen sonra bir kez çalışır."""
     real, left = b.call, [1]
 
-    def call(name, **p):
-        out = real(name, **p)
-        if name == action and left:
+    def call(called, /, **p):
+        out = real(called, **p)
+        if called == action and left:
             left.pop()
             then()
         return out
@@ -393,3 +405,154 @@ def test_tiny_user_edit_is_seen_and_kept(fl):
     go = planned(gw, TEMPO, {"type": "set_mixer_volume", "track": 2, "volume_db": -1})
     after(b, "transport.setTempo", lambda: b.ch[1].update(pan=0.015))
     assert go().status == "needs_human" and b.ch[1]["pan"] == 0.015
+
+
+# --- efekt yükleme ---
+EFFECT = {"type": "load_effect", "track": 1, "plugin": "Pro-Q 3"}
+
+
+@pytest.fixture
+def fx(fl, tmp_path):
+    preset = tmp_path / "Pro-Q 3.fst"
+    preset.write_bytes(b"x")
+    preset.with_suffix(".nfo").write_text("ps_file_vendorname_0=FabFilter", encoding="utf-8")
+    fl[1].daw.fl_dir = tmp_path
+    fl[1].daw.find_effect = lambda name, record: preset if name == "Pro-Q 3" else None
+    return fl
+
+
+def test_effect_is_loaded_and_read_back_under_fl_own_name(fx):
+    b, gw, _ = fx
+    out = planned(gw, EFFECT, TEMPO)()
+    assert out.status == "applied" and gw.daw.snapshot().mixer[1].plugins == [b.shown_as] and b.tempo == 150
+
+
+def test_failure_after_effect_tells_the_user_what_to_remove(fx):
+    b, gw, _ = fx
+    real = b.call
+    b.call = lambda action, **p: {"ok": False, "error": "x"} if action == "transport.setTempo" else real(action, **p)
+    out = planned(gw, EFFECT, TEMPO)()
+    assert out.status == "needs_human" and "elle kaldır" in out.message and b.shown_as in out.message
+
+
+def test_effect_missing_from_fl_database_changes_nothing(fx):
+    b, gw, _ = fx
+    assert planned(gw, {**EFFECT, "plugin": "Yok"})().status == "restored" and not b.mx[1]["slots"]
+
+
+# --- üçüncü inceleme (2026-12-30) ---
+def test_verified_notes_are_restored_with_all_properties(fl):
+    b, gw, _ = fl
+    before, real = [dict(n) for n in b.notes[(1, 0)]], b.call
+    b.call = lambda action, **p: {"ok": False, "error": "x"} if action == "transport.setTempo" else real(action, **p)
+    assert planned(gw, NOTES, TEMPO)().status == "restored" and b.notes[(1, 0)] == before
+
+
+def test_note_edited_right_after_import_is_kept(fl):
+    b, gw, _ = fl
+    go, real = planned(gw, NOTES), gw.daw.piano_roll
+
+    def roll(actions, **k):
+        out = real(actions, **k)
+        if any(a["action"] == "import_notes" for a in actions):
+            b.notes[(1, 0)][0]["midi"] = 77
+        return out
+    gw.daw.piano_roll = roll
+    assert go().status == "needs_human" and b.notes[(1, 0)][0]["midi"] == 77
+
+
+def test_user_notes_in_a_new_pattern_are_not_overwritten(fl):
+    b, gw, _ = fl
+    go = planned(gw, {"type": "create_pattern", "pattern": 2, "name": "Yeni"}, {**NOTES, "pattern": 2})
+    after(b, "patterns.rename", lambda: b.notes.__setitem__((2, 0), [{**b.notes[(1, 0)][0], "midi": 77}]))
+    assert go().status == "needs_human" and b.notes[(2, 0)][0]["midi"] == 77
+
+
+def test_project_dirtied_during_the_last_read_blocks_writing(fl):
+    b, gw, _ = fl
+    go, real = planned(gw, TEMPO), gw.daw.checkpoint
+
+    def checkpoint(target, expected):
+        out = real(target, expected)
+        after(b, "project.metadata", lambda: setattr(b, "dirty", True))
+        return out
+    gw.daw.checkpoint = checkpoint
+    with pytest.raises(Unavailable):
+        go()
+    assert b.tempo == 140
+
+
+def test_silent_level_change_by_user_is_seen(fl):
+    b, gw, _ = fl
+    b.mx[2]["volume_db"] = -63.0
+    go = planned(gw, TEMPO)
+    after(b, "transport.setTempo", lambda: b.mx[2].update(volume_db=-70.0))
+    assert go().status == "needs_human" and b.mx[2]["volume_db"] == -70
+
+
+def test_effect_slots_changed_by_user_stop_the_plan(fx):
+    b, gw, _ = fx
+    b.mx[1]["slots"] = [{"slot": 0, "name": "EQ"}, {"slot": 1, "name": "Gate"}]
+    go = planned(gw, EFFECT, TEMPO)
+    after(b, "mixer.loadEffect", lambda: b.mx[1].update(slots=[{"slot": i, "name": n} for i, n in
+                                                              enumerate(("Gate", "EQ", b.shown_as))]))
+    assert go().status == "needs_human" and b.tempo == 140
+
+
+# --- dördüncü inceleme (2026-12-30) ---
+@pytest.mark.parametrize("edit", [{"muted": True}, {"color": 12}, {"time_quarters": 0.515625}])
+def test_any_note_edit_right_after_import_is_kept(fl, edit):
+    b, gw, _ = fl
+    go, real = planned(gw, NOTES, TEMPO), gw.daw.piano_roll
+
+    def roll(actions, **k):
+        out = real(actions, **k)
+        if actions[0]["action"] == "import_notes":
+            b.notes[(1, 0)][0].update(edit)
+        return out
+    gw.daw.piano_roll = roll
+    assert go().status == "needs_human"
+    kept = b.notes[(1, 0)][0]
+    assert edit.items() <= kept.items() and b.tempo != 150
+
+
+def test_change_below_read_precision_is_not_rewritten(fl):
+    b, gw, _ = fl
+    go, real = planned(gw, TEMPO, {"type": "set_mixer_volume", "track": 2, "volume_db": -1}), b.call
+
+    def call(action, **p):
+        if action == "mixer.setVolumeDb":
+            b.ch[1]["pan"] = 0.0005
+            return {"ok": False, "error": "x"}
+        return real(action, **p)
+    b.call = call
+    assert go().status == "restored" and b.ch[1]["pan"] == 0.0005
+
+
+def test_wrong_effect_is_never_counted_as_applied(fx):
+    b, gw, _ = fx
+    b.shown_as = "Delay"
+    out = planned(gw, EFFECT, TEMPO)()
+    assert out.status == "needs_human" and "Delay" in out.message and b.tempo != 150
+
+
+def test_load_reply_and_project_must_agree(fx):
+    b, gw, _ = fx
+    real = b.call
+
+    def call(action, **p):
+        r = real(action, **p)
+        return {"ok": True, "loaded": [{"name": "Delay"}]} if action == "mixer.loadEffect" else r
+    b.call = call
+    assert planned(gw, EFFECT, TEMPO)().status == "needs_human" and b.tempo != 150
+
+
+@pytest.mark.parametrize("asked, shown, vendor, same", [
+    ("Pro-Q 3", "FabFilter Pro-Q 3", "FabFilter", True), ("Fruity Limiter", "Fruity limiter", "Image-Line", True),
+    ("Pro-Q 3", "FabFilter Pro-Q 3", "", False), ("Ozone 11", "Ozone 11 Imager", "iZotope", False),
+    ("Fruity Parametric EQ 2", "Fruity Parametric EQ", "Image-Line", False),
+    ("Fruity Delay 3", "Fruity Delay", "Image-Line", False), ("Delay", "Delay Line", "Image-Line", False),
+    ("Pro-Q 3", "Pro-Q 3 (FabFilter)", "FabFilter", True)])
+def test_only_the_vendor_may_differ_in_plugin_names(asked, shown, vendor, same):
+    from auralith.daw.ops import same_plugin
+    assert same_plugin(asked, shown, vendor) is same

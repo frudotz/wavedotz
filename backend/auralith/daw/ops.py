@@ -1,6 +1,7 @@
 """İşlemlerin DAW'dan bağımsız anlamı: beklenen sonuç, kapsam, risk ve fark."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..core.contracts import (REQUIRED_CAPABILITY, Capability, Mode, Operation, PatternState, Proposal, Risk, Scope,
@@ -10,6 +11,10 @@ from ..core.errors import Forbidden, Invalid
 TOLERANCE = {"volume": 0.01, "volume_db": 0.15, "pan": 0.02, "tempo_bpm": 0.01,
              "start_beat": 0.02, "length_beat": 0.02, "velocity": 0.01,
              "release": 0.01, "fcut": 0.01, "fres": 0.01}
+
+
+FX_SLOTS = 10
+MAX_EFFECTS = 3  # bir planda; art arda açılan pluginler FL'yi ve bilgisayarı kilitleyebilir
 
 
 def _find(rows: list, index: int, what: str):
@@ -34,6 +39,12 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
         s.patterns.append(PatternState(index=op.pattern, name=op.name))
         s.patterns.sort(key=lambda p: p.index)
         target, before, after = f"Pattern {op.pattern}", None, op.name
+    elif op.type == "load_effect":
+        row = _find(s.mixer, op.track, "Mixer kanalı")
+        if len(row.plugins) >= FX_SLOTS:
+            raise Invalid(f"Mixer {op.track} kanalında boş efekt yuvası yok.")
+        row.plugins.append(op.plugin)
+        target, before, after = f"Mixer {row.index} ({row.name})", None, op.plugin
     elif op.type == "write_notes":
         ch, pat = _find(s.channels, op.channel, "Kanal"), _find(s.patterns, op.pattern, "Pattern")
         old = pat.notes.get(str(op.channel), []) if pat.notes is not None else None
@@ -59,6 +70,37 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
     return s, {"op": op.type, "target": target, "before": before, "after": after}
 
 
+def same_plugin(asked: str, shown: str, vendor: str = "") -> bool:
+    """FL adı üreticiyle ya da onsuz gösterebilir ("Pro-Q 3" = "FabFilter Pro-Q 3"); gerisi birebir aynı olmalı."""
+    def words(s: str) -> list[str]:
+        return re.findall(r"[^\W_]+", s.casefold())
+    maker = words(vendor)
+
+    def product(name: str) -> list[str]:
+        w = [x for x in words(name) if x != "x64"]
+        if maker and len(w) > len(maker):  # yalnız tam üretici adı, başta ya da sonda
+            if w[:len(maker)] == maker:
+                return w[len(maker):]
+            if w[-len(maker):] == maker:
+                return w[:-len(maker)]
+        return w
+    return bool(product(asked)) and product(asked) == product(shown)
+
+
+def settle(state: Snapshot, op: Operation, expected: Snapshot, actual: Snapshot, loaded: str | None) -> Snapshot:
+    """FL, efekti kendi adıyla ve ilk boş yuvada gösterir. Eskiler sırasıyla duruyor ve araya yalnız
+    FL'nin yüklediğini bildirdiği efekt girdiyse okunan geçerlidir."""
+    if op.type == "load_effect":
+        row = lambda s: next((m for m in s.mixer if m.index == op.track), None)
+        old, want, got = row(state), row(expected), row(actual)
+        new = got.plugins if got else []
+        name = loaded or op.plugin
+        want.plugins = [*old.plugins, name]
+        if any(n == name and new[:i] + new[i + 1:] == old.plugins for i, n in enumerate(new)):
+            want.plugins = list(new)
+    return expected
+
+
 def mismatches(expected: Any, actual: Any, path: str = "", exact: bool = False) -> list[str]:
     """Toleranslı karşılaştırma; `exact` yalnız okuma yuvarlamasını hoş görür. DAW'ın okuyamadığı notalar (None) karşılaştırılmaz."""
     if isinstance(expected, Snapshot):
@@ -77,7 +119,8 @@ def mismatches(expected: Any, actual: Any, path: str = "", exact: bool = False) 
     if isinstance(expected, float) and isinstance(actual, int | float):
         # -60 dB altı FL'de sessizdir
         near = 6e-4 if exact else TOLERANCE.get(key, 1e-6)
-        same = abs(expected - actual) <= near or (key == "volume_db" and max(expected, actual) <= -60)
+        same = abs(expected - actual) <= near or (
+            not exact and key == "volume_db" and max(expected, actual) <= -60)
     else:
         same = expected == actual
     return [] if same else [f"{path}: beklenen {expected}, okunan {actual}"]
@@ -107,6 +150,8 @@ def check_scope(op: Operation, scope: Scope) -> None:
 
 
 def classify(snap: Snapshot, op: Operation) -> Risk:
+    if op.type == "load_effect":
+        return Risk.R3  # komutla kaldırılamıyor; her modda onay ister
     if op.type in ("set_tempo", "route_channel"):
         return Risk.R2
     if getattr(op, "track", None) == 0:
@@ -124,6 +169,8 @@ def classify(snap: Snapshot, op: Operation) -> Risk:
 def review(snap: Snapshot, proposal: Proposal, scope: Scope, caps: dict[str, Capability]
            ) -> tuple[Risk, list[dict], Snapshot]:
     """Bütün öneriyi sırayla doğrular. Tek işlem bile geçersizse öneri reddedilir."""
+    if sum(op.type == "load_effect" for op in proposal.operations) > MAX_EFFECTS:
+        raise Invalid(f"Tek seferde en çok {MAX_EFFECTS} efekt eklenebilir; en gerekli olanları seç.")
     risk, diff, state = Risk.R0, [], snap
     for n, op in enumerate(proposal.operations, 1):
         cap = REQUIRED_CAPABILITY[op.type]

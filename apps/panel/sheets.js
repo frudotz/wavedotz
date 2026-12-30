@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { api, configTag } from "./api.js";
 import { CREDITS } from "./credits.js";
 import { btn, el, formatBytes, formatDuration, formatNumber, formatTime } from "./dom.js";
 
@@ -52,6 +52,36 @@ const BIT_DEPTH_OPTIONS = [
   { value: "24", label: "24-bit" },
   { value: "32f", label: "32-bit float" },
 ];
+
+const GENERATOR_ROLES = new Set([
+  "synth",
+  "sampler",
+  "drums",
+  "bass",
+  "keys",
+  "guitar",
+  "orchestral",
+  "unknown",
+]);
+
+export function rolesForPluginKind(kind, roleLabels) {
+  const entries = Object.entries(roleLabels || {});
+  if (kind === "generator") {
+    return entries.filter(([k]) => GENERATOR_ROLES.has(k));
+  }
+  return entries.filter(([k]) => !GENERATOR_ROLES.has(k) || k === "unknown");
+}
+
+export function sortPluginsList(list) {
+  return [...list].sort((a, b) => {
+    if (Boolean(a.external) !== Boolean(b.external)) return a.external ? -1 : 1;
+    const aUnk = a.source === "unknown";
+    const bUnk = b.source === "unknown";
+    if (aUnk !== bUnk) return aUnk ? -1 : 1;
+    if (a.kind !== b.kind) return a.kind === "effect" ? -1 : 1;
+    return String(a.name || "").localeCompare(String(b.name || ""), "tr");
+  });
+}
 
 export function isAudioArtifact(artifact) {
   return Boolean(artifact && artifact.status !== "failed" && AUDIO_ARTIFACT_KINDS.has(artifact.kind));
@@ -1728,6 +1758,8 @@ export function createSettingsController({
 }) {
   let rawConfig = null;
   let draftConfig = null;
+  let formTag = ""; // config version the open form was filled from
+  let configQueue = Promise.resolve();
   let usage = [];
   let updateInfo = null;
   let updateCheckBusy = false;
@@ -1747,7 +1779,72 @@ export function createSettingsController({
   let deleteBusy = false;
   let deleteError = "";
 
+  // Sample library & plugins state
+  let sheetOpen = false;
+  let libraryInfo = null;
+  let libraryPlugins = [];
+  let sampleRootInput = "";
+  let librarySaving = false;
+  let libraryScanBusy = false;
+  let libraryError = "";
+  let libraryNotice = "";
+  let libraryPollTimer = null;
+  let pluginQuery = "";
+  let pluginBusyName = "";
+  let pluginError = "";
+
+  // Background refresh must not interrupt typing or move the scroll position
+  function renderKeepingFocus() {
+    const fields = () => [...section.querySelectorAll("input, select, textarea")];
+    const active = document.activeElement;
+    const index = fields().indexOf(active);
+    const label = active?.placeholder || active?.getAttribute?.("aria-label");
+    const caret = index >= 0 && active.type === "text" ? active.selectionStart : null;
+    const top = section.scrollTop;
+    render();
+    section.scrollTop = top;
+    const next = index >= 0 ? fields()[index] : null;
+    if (!next || (next.placeholder || next.getAttribute("aria-label")) !== label) return;
+    next.focus({ preventScroll: true });
+    if (caret !== null) next.setSelectionRange(caret, caret);
+  }
+
+  function stopLibraryPoll() {
+    if (libraryPollTimer !== null) {
+      clearTimeout(libraryPollTimer);
+      libraryPollTimer = null;
+    }
+  }
+
+  function scheduleLibraryPoll() {
+    stopLibraryPoll();
+    if (!sheetOpen || !libraryInfo?.scanning) return;
+    libraryPollTimer = setTimeout(async () => {
+      libraryPollTimer = null;
+      if (!sheetOpen) return;
+      try {
+        const info = await api.getLibrary();
+        if (!sheetOpen) return;
+        const changed = JSON.stringify(info) !== JSON.stringify(libraryInfo);
+        libraryInfo = info;
+        if (!info?.scanning) {
+          const plugs = await api.listLibraryPlugins().catch(() => null);
+          if (sheetOpen && Array.isArray(plugs)) libraryPlugins = plugs;
+        }
+        if (changed) renderKeepingFocus();
+        if (sheetOpen && libraryInfo?.scanning) {
+          scheduleLibraryPoll();
+        }
+      } catch (err) {
+        if (!sheetOpen) return;
+        libraryError = err.message || "Kütüphane durumu okunamadı.";
+        render();
+      }
+    }, 1000);
+  }
+
   function resetDraft(cfg) {
+    formTag = cfg ? configTag(cfg) : "";
     if (!cfg) {
       draftConfig = null;
       return;
@@ -1769,7 +1866,118 @@ export function createSettingsController({
     copy.updates = copy.updates || { check: true, auto_install: false };
     copy.updates.check = copy.updates.check !== false;
     copy.updates.auto_install = Boolean(copy.updates.auto_install);
+    copy.library = copy.library || { sample_root: null, plugin_roles: {} };
+    copy.library.plugin_roles = copy.library.plugin_roles || {};
     draftConfig = copy;
+  }
+
+  // One save at a time; each change is applied to the newest config, never to a stale copy
+  function patchConfig(mutator) {
+    const job = configQueue.then(async () => {
+      for (let attempt = 1; ; attempt += 1) {
+        const fresh = await api.getConfig();
+        const next = structuredClone(fresh);
+        mutator(next);
+        try {
+          const updated = await api.saveConfig(next, configTag(fresh));
+          // The open form may be saved later only if nobody else changed the config meanwhile
+          // or reloaded it; values and version move together
+          if (formTag === configTag(fresh)) {
+            formTag = configTag(updated);
+            rawConfig = updated;
+            if (draftConfig) mutator(draftConfig);
+          }
+          return updated;
+        } catch (err) {
+          if (err.code !== "config_changed" || attempt === 3) throw err;
+        }
+      }
+    });
+    configQueue = job.catch(() => {});
+    return job;
+  }
+
+  async function saveLibraryConfig(mutator) {
+    const updated = await patchConfig((next) => {
+      next.library = next.library || { sample_root: null, plugin_roles: {} };
+      next.library.plugin_roles = next.library.plugin_roles || {};
+      mutator(next.library);
+    });
+    if (onConfigSaved) await onConfigSaved(updated);
+    return updated;
+  }
+
+  async function handleSaveSampleRoot(ev) {
+    if (ev) ev.preventDefault();
+    librarySaving = true;
+    libraryError = "";
+    libraryNotice = "";
+    render();
+    try {
+      const trimmed = sampleRootInput.trim();
+      const updated = await saveLibraryConfig((lib) => {
+        lib.sample_root = trimmed ? trimmed : null;
+      });
+      sampleRootInput = updated.library?.sample_root ?? "";
+      libraryInfo = await api.getLibrary().catch(() => libraryInfo);
+      libraryNotice = "Ses kütüphanesi klasörü kaydedildi.";
+      if (libraryInfo?.scanning) scheduleLibraryPoll();
+    } catch (err) {
+      libraryError = err.message || "Ses kütüphanesi klasörü kaydedilemedi.";
+    } finally {
+      librarySaving = false;
+      render();
+    }
+  }
+
+  async function handleScanLibrary() {
+    libraryScanBusy = true;
+    libraryError = "";
+    libraryNotice = "";
+    render();
+    try {
+      const info = await api.scanLibrary();
+      libraryInfo = info;
+      if (info?.scanning) {
+        scheduleLibraryPoll();
+      } else {
+        const plugs = await api.listLibraryPlugins().catch(() => null);
+        if (Array.isArray(plugs)) libraryPlugins = plugs;
+      }
+    } catch (err) {
+      libraryError = err.message || "Kütüphane taraması başlatılamadı.";
+    } finally {
+      libraryScanBusy = false;
+      render();
+    }
+  }
+
+  async function handlePluginRoleChange(plugin, nextRole) {
+    pluginBusyName = plugin.name;
+    pluginError = "";
+    render();
+    try {
+      await saveLibraryConfig((lib) => {
+        const fold = plugin.name.toLowerCase();
+        for (const key of Object.keys(lib.plugin_roles)) {
+          if (key.toLowerCase() === fold) delete lib.plugin_roles[key];
+        }
+        if (nextRole && nextRole !== "__auto__") {
+          lib.plugin_roles[plugin.name] = nextRole;
+        }
+      });
+      const [plugs, info] = await Promise.all([
+        api.listLibraryPlugins().catch(() => libraryPlugins),
+        api.getLibrary().catch(() => libraryInfo),
+      ]);
+      if (Array.isArray(plugs)) libraryPlugins = plugs;
+      if (info) libraryInfo = info;
+    } catch (err) {
+      pluginError = err.message || "Plugin işlevi kaydedilemedi.";
+    } finally {
+      pluginBusyName = "";
+      render();
+    }
   }
 
   async function saveUpdateToggle(key, value) {
@@ -1777,17 +1985,13 @@ export function createSettingsController({
     draftConfig.updates = draftConfig.updates || { check: true, auto_install: false };
     draftConfig.updates[key] = value;
 
-    const payload = structuredClone(rawConfig);
-    payload.updates = { ...(payload.updates || { check: true, auto_install: false }), [key]: value };
     updateToggleBusy = true;
     updateError = "";
     render();
     try {
-      const updated = await api.saveConfig(payload);
-      rawConfig = updated;
-      if (updated?.updates) {
-        draftConfig.updates = { ...updated.updates };
-      }
+      const updated = await patchConfig((next) => {
+        next.updates = { ...(next.updates || { check: true, auto_install: false }), [key]: value };
+      });
       if (onConfigSaved) await onConfigSaved(updated);
     } catch (err) {
       updateError = err.message || "Güncelleme ayarı kaydedilemedi.";
@@ -1879,6 +2083,8 @@ export function createSettingsController({
   }
 
   async function loadData() {
+    sheetOpen = true;
+    stopLibraryPoll();
     loading = true;
     error = "";
     savedNotice = "";
@@ -1886,25 +2092,36 @@ export function createSettingsController({
     deleteError = "";
     updateInstallConfirm = false;
     updateError = "";
+    libraryError = "";
+    libraryNotice = "";
+    pluginError = "";
     render();
     try {
-      const [cfg, usageList, upd] = await Promise.all([
+      const [cfg, usageList, upd, libInfo, plugs] = await Promise.all([
         api.getConfig(),
         api.getUsage().catch(() => []),
         api.getUpdateStatus().catch(() => updateInfo),
+        api.getLibrary().catch(() => null),
+        api.listLibraryPlugins().catch(() => []),
       ]);
       rawConfig = cfg;
       resetDraft(cfg);
+      sampleRootInput = cfg?.library?.sample_root ?? "";
       usage = Array.isArray(usageList) ? usageList : [];
       if (upd) {
         updateInfo = upd;
         if (onUpdateStatusChanged) onUpdateStatusChanged(upd);
       }
+      if (libInfo) libraryInfo = libInfo;
+      if (Array.isArray(plugs)) libraryPlugins = plugs;
     } catch (err) {
       error = err.message || "Ayarlar yüklenemedi.";
     } finally {
       loading = false;
       render();
+      if (sheetOpen && libraryInfo?.scanning) {
+        scheduleLibraryPoll();
+      }
     }
   }
 
@@ -2135,7 +2352,7 @@ export function createSettingsController({
       el(
         "span",
         "dim small",
-        "Boşsa FL'nin son açılanlar listesinden bulunur. Aynı adda birden çok proje varsa burada seç.",
+        "Boşsa FL'nin son açılanlar listesinden bulunur. Aynı adda birden çok proje varsa projeyi FL'de farklı adla kaydet.",
       ),
     );
 
@@ -2202,7 +2419,11 @@ export function createSettingsController({
       savedNotice = "";
       render();
       try {
-        const updated = await api.saveConfig(draft);
+        await configQueue;
+        if (draftConfig !== draft) {
+          throw new Error("Ayarlar bu sırada yeniden yüklendi. Değişikliğini yeniden yap.");
+        }
+        const updated = await api.saveConfig(draft, formTag);
         rawConfig = updated;
         resetDraft(updated);
         savedNotice = "Ayarlar kaydedildi.";
@@ -2216,6 +2437,10 @@ export function createSettingsController({
     });
 
     section.append(form);
+
+    // Sample library & Plugins sections
+    section.append(renderSampleLibraryCard());
+    section.append(renderPluginsCard());
 
     // Backup card
     const backupCard = el("div", "card");
@@ -2333,6 +2558,234 @@ export function createSettingsController({
 
     // Credits section (very last item in Settings)
     section.append(renderCreditsSection());
+  }
+
+  function renderSampleLibraryCard() {
+    const card = el("div", "card");
+    card.append(el("h3", "card-title", "Ses kütüphanesi"));
+
+    const info = libraryInfo;
+    const activeRoot = info?.sample_root || "Belirlenmedi";
+    const activeLine = el("p", "small lib-path");
+    activeLine.append(
+      el("span", "dim", "Etkin klasör: "),
+      el("code", "selectable-msg", activeRoot),
+    );
+    card.append(activeLine);
+
+    const rootForm = el("form", "lib-form");
+    rootForm.addEventListener("submit", handleSaveSampleRoot);
+
+    const pathWrap = el("label", "field-col");
+    pathWrap.append(el("span", "field-label", "Klasör tam yolu (boş: varsayılan FL Data klasörü)"));
+    const pathIn = el("input", "field-input");
+    pathIn.type = "text";
+    pathIn.placeholder = info?.default_root || "Varsayılan FL Data klasörü";
+    pathIn.value = sampleRootInput;
+    pathIn.disabled = librarySaving || libraryScanBusy;
+    pathIn.addEventListener("input", () => {
+      sampleRootInput = pathIn.value;
+    });
+    pathWrap.append(pathIn);
+    if (info?.default_root) {
+      const defNote = el("span", "dim small selectable-msg");
+      defNote.append(
+        document.createTextNode("Varsayılan FL Data klasörü: "),
+        el("code", "", info.default_root),
+      );
+      pathWrap.append(defNote);
+    }
+
+    const actions = el("div", "row");
+    actions.append(
+      btn(librarySaving ? "Kaydediliyor…" : "Kaydet", null, "btn-primary", {
+        type: "submit",
+        disabled: librarySaving || libraryScanBusy,
+      }),
+      btn(
+        info?.scanning || libraryScanBusy ? "Taranıyor…" : "Yeniden tara",
+        handleScanLibrary,
+        "btn-secondary",
+        { disabled: librarySaving || libraryScanBusy || Boolean(info?.scanning) },
+      ),
+    );
+    rootForm.append(pathWrap, actions);
+    card.append(rootForm);
+
+    if (libraryNotice) {
+      const ok = el("p", "inline-good", libraryNotice);
+      ok.setAttribute("role", "status");
+      card.append(ok);
+    }
+    if (libraryError) {
+      const err = el("p", "inline-error", libraryError);
+      err.setAttribute("role", "alert");
+      card.append(err);
+    }
+
+    if (info) {
+      if (info.scanning) {
+        const scanningEl = el("p", "dim small", "Klasör taranıyor…");
+        scanningEl.setAttribute("role", "status");
+        card.append(scanningEl);
+      }
+      if (info.exists === false) {
+        const warnEl = el("p", "inline-error", "Etkin ses klasörü bulunamadı; yolu kontrol edin.");
+        warnEl.setAttribute("role", "alert");
+        card.append(warnEl);
+      }
+      if (info.truncated) {
+        card.append(
+          el("p", "run-notice warn", "Çok fazla dosya bulunduğu için tarama üst sınırda durduruldu."),
+        );
+      }
+
+      const countText =
+        typeof info.count === "number" ? `${info.count} ses dosyası bulundu.` : "";
+      if (countText) {
+        card.append(el("p", "small lib-count", countText));
+      }
+
+      const typeEntries = Object.entries(info.types || {})
+        .filter(([, n]) => n > 0)
+        .sort((a, b) => b[1] - a[1]);
+      if (typeEntries.length) {
+        const pills = el("div", "metrics-row");
+        const labels = info.type_labels || {};
+        for (const [key, cnt] of typeEntries) {
+          pills.append(el("span", "metric-pill", `${labels[key] || key}: ${cnt}`));
+        }
+        card.append(pills);
+      }
+    }
+
+    return card;
+  }
+
+  function fillPluginList(listSlot, sortedPlugins, roleLabels) {
+    listSlot.replaceChildren();
+    const q = pluginQuery.trim().toLocaleLowerCase("tr");
+    const filtered = q
+      ? sortedPlugins.filter((p) => {
+          const roleText = (roleLabels[p.role] || p.role || "").toLocaleLowerCase("tr");
+          const kindText = p.kind === "generator" ? "enstrüman generator" : "efekt effect";
+          const hay = `${p.name} ${p.vendor || ""} ${roleText} ${kindText}`.toLocaleLowerCase("tr");
+          return hay.includes(q);
+        })
+      : sortedPlugins;
+
+    if (!filtered.length) {
+      listSlot.append(
+        el(
+          "p",
+          "dim small",
+          q ? "Aramayla eşleşen plugin yok." : "Kayıtlı plugin bulunamadı.",
+        ),
+      );
+      return;
+    }
+
+    const ul = el("div", "plugin-list");
+    for (const p of filtered) {
+      const isUnknown = p.source === "unknown";
+      const row = el("div", isUnknown ? "plugin-item plugin-unknown" : "plugin-item");
+
+      const top = el("div", "plugin-head");
+      const nameWrap = el("div", "plugin-title-wrap");
+      nameWrap.append(el("span", "plugin-name", p.name));
+      const tags = el("div", "plugin-tags");
+      tags.append(
+        el("span", "badge", p.kind === "generator" ? "Enstrüman" : "Efekt"),
+      );
+      if (p.external) tags.append(el("span", "badge badge-accent", "Harici"));
+      if (isUnknown) tags.append(el("span", "badge pref-candidate", "İşlev bilinmiyor"));
+      else if (p.source === "user") tags.append(el("span", "badge", "Elle seçildi"));
+      top.append(nameWrap, tags);
+      row.append(top);
+
+      const currentRoleLabel = roleLabels[p.role] || p.role || "Bilinmiyor";
+      const metaParts = [currentRoleLabel];
+      if (p.vendor) metaParts.push(p.vendor);
+      row.append(el("span", "dim small", metaParts.join(" · ")));
+
+      const sel = el("select", "field-select plugin-role-select");
+      sel.setAttribute("aria-label", `${p.name} işlevi`);
+      sel.disabled = pluginBusyName === p.name || librarySaving;
+
+      const autoLabel =
+        p.source === "user" ? "Otomatik (düzeltmeyi kaldır)" : `Otomatik: ${currentRoleLabel}`;
+      sel.append(new Option(autoLabel, "__auto__"));
+
+      const validRoles = rolesForPluginKind(p.kind, roleLabels);
+      const seenKeys = new Set();
+      for (const [roleKey, roleName] of validRoles) {
+        seenKeys.add(roleKey);
+        sel.append(new Option(roleName, roleKey));
+      }
+      if (p.role && !seenKeys.has(p.role)) {
+        sel.append(new Option(currentRoleLabel, p.role));
+      }
+
+      sel.value = p.source === "user" ? p.role : "__auto__";
+      sel.addEventListener("change", () => {
+        handlePluginRoleChange(p, sel.value);
+      });
+      row.append(sel);
+      ul.append(row);
+    }
+    listSlot.append(ul);
+  }
+
+  function renderPluginsCard() {
+    const card = el("div", "card");
+    const roleLabels = libraryInfo?.role_labels || {};
+    const sorted = sortPluginsList(libraryPlugins);
+    const externalCount =
+      typeof libraryInfo?.external_plugins === "number"
+        ? libraryInfo.external_plugins
+        : sorted.filter((p) => p.external).length;
+
+    const head = el("div", "card-head");
+    head.append(
+      el("h3", "card-title", "Pluginler"),
+      el("span", "dim small", `${sorted.length} toplam · ${externalCount} harici`),
+    );
+    card.append(head);
+
+    if (externalCount === 0) {
+      card.append(
+        el(
+          "p",
+          "dim small lib-count",
+          "Harici plugin bulunamadı. Yeni veya harici pluginlerin görünmesi için FL Studio içinde Plugin Manager ile tarama yapın.",
+        ),
+      );
+    }
+
+    if (pluginError) {
+      const err = el("p", "inline-error", pluginError);
+      err.setAttribute("role", "alert");
+      card.append(err);
+    }
+
+    const searchInput = el("input", "field-input");
+    searchInput.type = "search";
+    searchInput.placeholder = "Plugin ara (ad, üretici, işlev)…";
+    searchInput.setAttribute("aria-label", "Plugin listesinde ara");
+    searchInput.value = pluginQuery;
+
+    const listSlot = el("div", "plugin-list-slot");
+    searchInput.addEventListener("input", () => {
+      pluginQuery = searchInput.value;
+      fillPluginList(listSlot, sorted, roleLabels);
+    });
+
+    if (sorted.length > 0) {
+      card.append(searchInput);
+    }
+    fillPluginList(listSlot, sorted, roleLabels);
+    card.append(listSlot);
+    return card;
   }
 
   function renderVersionCard(draft, health) {
@@ -2520,10 +2973,15 @@ export function createSettingsController({
 
   return {
     open: loadData,
+    close: () => {
+      sheetOpen = false;
+      stopLibraryPoll();
+    },
     refresh: loadData,
     setConfig: (cfg) => {
       rawConfig = cfg;
       resetDraft(cfg);
+      sampleRootInput = cfg?.library?.sample_root ?? "";
     },
     setUpdateInfo: (info) => {
       updateInfo = info;

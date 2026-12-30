@@ -53,7 +53,18 @@ const OP_LABELS = {
   rename_mixer_track: "Mikser adı",
   create_pattern: "Pattern oluştur",
   write_notes: "Nota yaz",
+  load_effect: "Efekt ekle",
 };
+
+const NON_PLAYABLE_EXTS = new Set([".wv", ".aif", ".aiff"]);
+
+export function isPlayableSampleName(name) {
+  if (!name) return true;
+  const s = String(name).trim().toLowerCase();
+  const dot = s.lastIndexOf(".");
+  if (dot === -1) return true;
+  return !NON_PLAYABLE_EXTS.has(s.slice(dot));
+}
 
 const RUBRIC_AREAS = [
   { key: "melody", label: "Melodi" },
@@ -103,6 +114,12 @@ export function createRunState(run) {
     planStale: false,
     planResolved: null, // "approved" | "rejected" | null
     budgetLimitHit: false,
+    kit: {
+      busy: false,
+      path: "",
+      files: [],
+      error: "",
+    },
     feedback: {
       open: false,
       busy: false,
@@ -344,13 +361,20 @@ function renderPlan(slot, item, handlers) {
       if (d.target && !sameLabel(label, d.target)) {
         top.append(el("span", "diff-target", String(d.target)));
       }
-      const change = el("div", "diff-change");
-      change.append(
-        el("code", "diff-before", formatDiffValue(d.op, d.before)),
-        el("span", "diff-arrow", " → "),
-        el("code", "diff-after", formatDiffValue(d.op, d.after)),
-      );
-      li.append(top, change);
+      if (d.op === "load_effect") {
+        const change = el("div", "diff-change");
+        change.append(el("code", "diff-after", formatValue(d.after)));
+        const note = el("p", "diff-note", "Komutla kaldırılamaz; FL'de elle kaldırılır");
+        li.append(top, change, note);
+      } else {
+        const change = el("div", "diff-change");
+        change.append(
+          el("code", "diff-before", formatDiffValue(d.op, d.before)),
+          el("span", "diff-arrow", " → "),
+          el("code", "diff-after", formatDiffValue(d.op, d.after)),
+        );
+        li.append(top, change);
+      }
       list.append(li);
     }
     card.append(list);
@@ -358,7 +382,19 @@ function renderPlan(slot, item, handlers) {
     const list = el("ul", "diff-list");
     for (const op of ops) {
       const li = el("li", "diff-item");
-      li.append(el("span", "diff-op", opLabel(op.type)), el("code", "diff-after", formatValue(op)));
+      if (op.type === "load_effect") {
+        const top = el("div", "diff-head");
+        top.append(
+          el("span", "diff-op", opLabel(op.type)),
+          el("span", "diff-target", `Mixer ${op.track}`),
+        );
+        const change = el("div", "diff-change");
+        change.append(el("code", "diff-after", String(op.plugin || "")));
+        const note = el("p", "diff-note", "Komutla kaldırılamaz; FL'de elle kaldırılır");
+        li.append(top, change, note);
+      } else {
+        li.append(el("span", "diff-op", opLabel(op.type)), el("code", "diff-after", formatValue(op)));
+      }
       list.append(li);
     }
     card.append(list);
@@ -408,6 +444,108 @@ function renderPlan(slot, item, handlers) {
         item.planResolved === "approved" ? "Plan onaylandı ve uygulamaya alındı." : "Plan reddedildi.",
       ),
     );
+  }
+
+  slot.replaceChildren(card);
+}
+
+function renderKit(slot, item, context, handlers) {
+  const samples = item.run.plan?.proposal?.samples;
+  if (!Array.isArray(samples) || !samples.length) {
+    slot.replaceChildren();
+    slot.hidden = true;
+    slot.dataset.sig = "";
+    return;
+  }
+
+  const audioState = context.sampleAudio || {};
+  const kit = item.kit;
+  const sig = JSON.stringify({
+    samples: samples.map((s) => [s.id, s.use, s.name, s.playable]),
+    busy: kit.busy,
+    path: kit.path,
+    error: kit.error,
+    playingId: audioState.playingId || "",
+    loadingId: audioState.loadingId || "",
+    audioErr: audioState.errorRunId === item.run.id ? audioState.error : "",
+  });
+  if (slot.dataset.sig === sig) return;
+  slot.dataset.sig = sig;
+  slot.hidden = false;
+
+  const card = el("div", "kit-card");
+  const head = el("div", "plan-head");
+  head.append(
+    el("strong", "plan-title", "Önerilen ses kiti"),
+    el("span", "badge", `${samples.length} ses`),
+  );
+  card.append(head);
+
+  const ul = el("ul", "kit-list");
+  for (const s of samples) {
+    const li = el("li", "kit-item");
+    const info = el("div", "kit-info");
+    const displayName = s.name || s.id;
+    info.append(
+      el("span", "kit-use", s.use || "Ses"),
+      el("span", "kit-name", displayName),
+    );
+    li.append(info);
+
+    const playable = s.playable !== false && isPlayableSampleName(displayName);
+    if (playable) {
+      const isPlaying = audioState.playingId === s.id;
+      const isLoading = audioState.loadingId === s.id;
+      li.append(
+        btn(
+          isLoading ? "Yükleniyor…" : isPlaying ? "Durdur" : "Dinle",
+          () => handlers.onPlaySample(item, s),
+          "btn-secondary btn-compact",
+          {
+            disabled: isLoading,
+            "aria-pressed": String(isPlaying),
+            "aria-label": `${displayName} sesini ${isPlaying ? "durdur" : "dinle"}`,
+          },
+        ),
+      );
+    } else {
+      li.append(el("span", "dim small", "FL'de dinle"));
+    }
+    ul.append(li);
+  }
+  card.append(ul);
+
+  if (audioState.errorRunId === item.run.id && audioState.error) {
+    const errEl = el("p", "inline-error", audioState.error);
+    errEl.setAttribute("role", "alert");
+    card.append(errEl);
+  }
+
+  const actions = el("div", "row");
+  actions.append(
+    btn(
+      kit.busy ? "Hazırlanıyor…" : "Kit klasörünü aç",
+      () => handlers.onOpenKit(item),
+      "btn-secondary",
+      { disabled: kit.busy },
+    ),
+  );
+  card.append(actions);
+
+  if (kit.error) {
+    const errEl = el("p", "inline-error", kit.error);
+    errEl.setAttribute("role", "alert");
+    card.append(errEl);
+  }
+
+  if (kit.path) {
+    const okBox = el("div", "inline-good selectable-msg kit-ready");
+    okBox.setAttribute("role", "status");
+    okBox.append(
+      el("p", "kit-ready-msg", "Hepsini Channel Rack'e sürükle, sonra beat'i yazdır"),
+      el("code", "", kit.path),
+    );
+    card.append(okBox);
   }
 
   slot.replaceChildren(card);
@@ -598,6 +736,7 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
     const opsSlot = el("div", "run-ops");
     const noticesSlot = el("div", "run-notices");
     const planSlot = el("div", "run-plan");
+    const kitSlot = el("div", "run-kit");
     const summarySlot = el("div", "assistant");
     const errorSlot = el("p", "inline-error");
     errorSlot.hidden = true;
@@ -610,6 +749,7 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
       opsSlot,
       noticesSlot,
       planSlot,
+      kitSlot,
       summarySlot,
       errorSlot,
       feedbackSlot,
@@ -624,6 +764,7 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
     opsSlot,
     noticesSlot,
     planSlot,
+    kitSlot,
     summarySlot,
     errorSlot,
     feedbackSlot,
@@ -732,8 +873,9 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
     noticesSlot.replaceChildren();
   }
 
-  // 6. Plan card
+  // 6. Plan card & recommended sample kit
   renderPlan(planSlot, item, handlers);
+  renderKit(kitSlot, item, context, handlers);
 
   // 7. Summary and error
   if (item.run.summary) {

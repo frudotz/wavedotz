@@ -138,26 +138,70 @@ class Repo:
                               "Çakışan dosyalar: " + ", ".join(sorted(set(files))[:10]))
         return tree
 
+    def _refuse_half_staged(self) -> None:
+        half = {f for f in self.out("diff", "--cached", "--name-only", "-z").split("\0") if f} \
+            & {f for f in self.out("diff", "--name-only", "-z").split("\0") if f}
+        if half:  # hazırlanan içerik çalışma klasöründe yok; güncelleme onu saklayamaz
+            raise UpdateError("Git'e hazırlanmış (staged) ama sonra yeniden değiştirilmiş dosyalar var; önce commit et: "
+                              + ", ".join(sorted(half)[:10]))
+
     def _switch(self, before: str, after: str, head: str, old_head: str) -> None:
         """Çalışma klasörünü `before` ağacından `after` ağacına, HEAD'i `head`'e taşır.
 
         Hata olursa yalnız bizim değiştirdiğimiz dosyalar geri konur; bu sırada düzenlenen dosyaya dokunulmaz."""
-        self.run("read-tree", before)
-        self.run("update-index", "-q", "--refresh", ok=(0, 1))
+        index = Path(self.out("rev-parse", "--absolute-git-dir")) / "index"
+        held = index.with_name("index.lock")
+        try:  # git'in kendi kilidi: iş bitene kadar kimse dosya hazırlayamaz (git add)
+            os.close(os.open(held, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError as e:
+            raise UpdateError("Depoda başka bir git işlemi sürüyor (index.lock); bitince yeniden dene.") from e
+        ours = True
         try:
-            self.run("read-tree", "-m", "-u", before, after)
+            self._refuse_half_staged()
+            with tempfile.TemporaryDirectory() as t:
+                self._save_staged(index, Path(t) / "staged", old_head)
+                work = Path(t) / "index"
+                self._move(before, after, head, old_head, {"GIT_INDEX_FILE": str(work)})
+                try:
+                    self.run("read-tree", head, GIT_INDEX_FILE=str(work))
+                    self.run("update-index", "-q", "--refresh", ok=(0, 1), GIT_INDEX_FILE=str(work))
+                    shutil.copyfile(work, held)
+                    os.replace(held, index)
+                    ours = False  # bundan sonra görülen kilit başkasınındır
+                except (UpdateError, OSError):
+                    pass  # dosyalar ve HEAD yeni sürümde; yalnız git'in dizini eski kaldı
+        finally:
+            if ours:
+                held.unlink(missing_ok=True)
+
+    def _save_staged(self, index: Path, copy: Path, head: str) -> None:
+        """Hazırlanmış içeriği yedek referansa yazar; dosya bu sırada yeniden düzenlenirse tek kopyası odur."""
+        if not index.exists():
+            return
+        shutil.copyfile(index, copy)
+        tree = self.out("write-tree", GIT_INDEX_FILE=str(copy))
+        if tree != self.out("rev-parse", f"{head}^{{tree}}"):
+            c = self.out("commit-tree", tree, "-p", head, "-m", "Güncelleme öncesi hazırlanmış (staged) içerik")
+            self.run("update-ref", f"refs/auralith/yedek/{time.strftime('%Y%m%d-%H%M%S')}-staged-{c[:8]}", c)
+
+    def _move(self, before: str, after: str, head: str, old_head: str, index: dict[str, str]) -> None:
+        self.run("read-tree", before, **index)
+        self.run("update-index", "-q", "--refresh", ok=(0, 1), **index)
+        try:
+            self.run("read-tree", "-m", "-u", before, after, **index)
             self.run("update-ref", "-m", "auralith güncelleme", "HEAD", head, old_head)
         except UpdateError as e:
             if isinstance(e, GitTimeout):  # durdurulan kendi komutumuzun kilidi
-                (Path(self.out("rev-parse", "--absolute-git-dir")) / "index.lock").unlink(missing_ok=True)
-            self.run("update-ref", "HEAD", old_head)
-            self._put_back(before, after)
-            self.run("reset", "-q", "--mixed")
+                git_dir = Path(self.out("rev-parse", "--absolute-git-dir"))
+                branch = self.run("symbolic-ref", "-q", "HEAD", ok=(0, 1)).stdout.strip()
+                for name in ("HEAD", *([branch] if branch else [])):
+                    (git_dir / f"{name}.lock").unlink(missing_ok=True)
+            try:
+                self._put_back(before, after)
+            finally:  # HEAD'i yalnız biz taşıdıysak geri al; başkasının commit'ine dokunma
+                if head != old_head and self.out("rev-parse", "HEAD") == head:
+                    self.run("update-ref", "HEAD", old_head, head)
             raise
-        try:
-            self.run("reset", "-q", "--mixed")
-        except UpdateError:
-            pass  # dosyalar ve HEAD yeni sürümde; yalnız git'in dizini eski kaldı
 
     def _put_back(self, before: str, after: str) -> None:
         rows = self.out("diff-tree", "-r", "-z", "--no-renames", before, after).split("\0")
@@ -189,11 +233,7 @@ class Repo:
         busy = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
         if any((git_dir / n).exists() for n in busy) or self.out("ls-files", "--unmerged"):
             raise UpdateError("Depoda yarım kalmış bir git işlemi var; önce onu bitir.")
-        half = {f for f in self.out("diff", "--cached", "--name-only", "-z").split("\0") if f} \
-            & {f for f in self.out("diff", "--name-only", "-z").split("\0") if f}
-        if half:  # hazırlanan içerik çalışma klasöründe yok; güncelleme onu saklayamaz
-            raise UpdateError("Git'e hazırlanmış (staged) ama sonra yeniden değiştirilmiş dosyalar var; önce commit et: "
-                              + ", ".join(sorted(half)[:10]))
+        self._refuse_half_staged()
         ref = f"refs/auralith/surum/{tag}"
         self.run("fetch", "--no-tags", "--force", url, f"refs/tags/{tag}:{ref}")
         new = self.out("rev-parse", f"{ref}^{{commit}}")
@@ -319,7 +359,7 @@ def update_and_restart(home: Path, tag: str, restart: list[str], held, *, instal
         change = install(tag)
     except Exception as e:
         held.close()
-        write_state(home, result={"ok": False, "tag": tag, "at": now(), "message": str(e) or type(e).__name__})
+        write_state(home, installing=0, result={"ok": False, "tag": tag, "at": now(), "message": str(e) or type(e).__name__})
         start(home, restart)
         return read_state(home)["result"]
     held.close()
@@ -343,7 +383,7 @@ def update_and_restart(home: Path, tag: str, restart: list[str], held, *, instal
         else:
             why += " Veritabanı geri alınamadı; önceki kopya: " + str(saved)
         result = {"ok": False, "message": back_out(why, change)}
-    write_state(home, result={**result, "tag": tag, "at": now()})
+    write_state(home, installing=0, result={**result, "tag": tag, "at": now()})
     if why:
         start(home, restart)
     return result

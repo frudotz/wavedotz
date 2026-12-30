@@ -14,6 +14,9 @@ privacy:
 memory:
   vault_write: true
   candidate_autopromotion: false
+library:
+  sample_root: null    # boş: kurulu FL Studio'nun Data klasörü
+  plugin_roles: {}     # ör. "Plugin Adı": eq
 daw:
   adapter: fake   # gerçek FL Studio: flmcp
   project_file: null

@@ -13,12 +13,15 @@ from ..core.config import Config
 from ..core.contracts import MemoryHit, Mode, Plan, Risk, Role, RunRequest, RunStatus, Scope, new_id
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision
 from ..daw.gateway import Gateway
+from ..library.catalog import Catalog
 from ..providers.base import Provider, ProviderBusy, ProviderCancelled, ProviderError
 from ..storage.store import Store
 from . import prompts, routing
 
 log = logging.getLogger("auralith")
 S = RunStatus
+OUTCOME = {S.FAILED: "başarısız oldu", S.CANCELLED: "kullanıcı durdurdu ya da reddetti",
+           S.AWAITING_HUMAN: "yarım kaldı, kullanıcı bakacak"}
 ACTIVE = {S.QUEUED, S.RUNNING, S.AWAITING_APPROVAL}
 
 
@@ -28,9 +31,10 @@ class BudgetExceeded(Exception):
 
 class Engine:
     def __init__(self, store: Store, gateway: Gateway, providers: dict[str, Provider],
-                 config: Callable[[], Config], memory: Callable[[str], list[MemoryHit]] = lambda q: []):
+                 config: Callable[[], Config], memory: Callable[[str], list[MemoryHit]] = lambda q: [],
+                 library: Catalog | None = None):
         self.store, self.gateway, self.providers = store, gateway, providers
-        self.config, self.memory = config, memory
+        self.config, self.memory, self.library = config, memory, library
         self.cancels: dict[str, threading.Event] = {}  # çalışma bitene kadar aynı nesne
         self.lock = threading.RLock()  # durum geçişi ile iptal kararı birlikte
         self.retry_wait = 2.0
@@ -173,7 +177,8 @@ class Engine:
     def _history(self, run: dict) -> list[dict]:
         rows = [r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]][:4]
         return [{"istek": r["prompt"][:500], "öneri": r["plan"]["proposal"]["summary"][:400] if r["plan"] else "",
-                 "sonuç": (r["summary"] or r["error"])[:400]} for r in reversed(rows)]
+                 # hata metinleri yerel dosya yolu içerebilir; modele yalnız sonuç türü gider
+                 "sonuç": r["summary"][:400] if r["status"] == S.DONE else OUTCOME.get(r["status"], "")} for r in reversed(rows)]
 
     def _think(self, run: dict, feedback: str = "", metrics: dict | None = None,
                deadline: float | None = None) -> None:
@@ -189,15 +194,20 @@ class Engine:
         hits = self.memory(req.prompt)
         if metrics is None:
             metrics = self._last_metrics(run["project_id"])
+        library = self.library.prompt(req.prompt, role, rid) if self.library else {}
         reviewed, asked, refused = False, [], None
         for left in range(budget["max_revisions"], -1, -1):
             project = self.store.project(run["project_id"])
             snap = self.store.snapshot(project["active_revision_id"])
             text = self._complete(run, role, reason, prompts.build(
-                role, req, snap, self.gateway.capabilities(), hits, metrics, self._history(run), feedback),
+                role, req, snap, self.gateway.capabilities(), hits, metrics, self._history(run), feedback,
+                library),
                 [h.note_id for h in hits], deadline)
             try:
-                plan = self.gateway.plan(rid, project, prompts.parse(text), req.scope, req.mode)
+                proposal = prompts.parse(text)
+                if self.library:
+                    self.library.check(proposal, library)
+                plan = self.gateway.plan(rid, project, proposal, req.scope, req.mode)
             except (ValueError, Invalid, Forbidden) as e:
                 feedback = str(e)
                 continue
@@ -219,6 +229,8 @@ class Engine:
         if self.cancels[rid].is_set():
             raise ProviderCancelled("Durduruldu.")
         if not plan.proposal.operations:
+            if plan.proposal.samples:  # panel kiti çalışma kaydından okur
+                self.store.move_run(rid, {S.RUNNING}, S.RUNNING, plan=plan)
             if unresolved:
                 return self._finish(rid, S.AWAITING_HUMAN, f"{plan.proposal.summary}\n\nDüzelmeyen sorun. {unresolved}")
             return self._finish(rid, S.DONE, plan.proposal.summary)

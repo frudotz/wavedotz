@@ -54,6 +54,12 @@ class Updates(Strict):
     auto_install: bool = False
 
 
+class Library(Strict):
+    # Boşsa kurulu FL Studio'nun Data klasörü.
+    sample_root: Path | None = None
+    plugin_roles: dict[str, str] = Field(default_factory=dict, max_length=5000)  # plugin adı -> işlev düzeltmesi
+
+
 class Config(Strict):
     models: Models = Field(default_factory=Models)
     execution: Execution = Field(default_factory=Execution)
@@ -61,6 +67,7 @@ class Config(Strict):
     memory: Memory = Field(default_factory=Memory)
     daw: Daw = Field(default_factory=Daw)
     updates: Updates = Field(default_factory=Updates)
+    library: Library = Field(default_factory=Library)
     vault_path: Path | None = None
 
 

@@ -22,6 +22,10 @@ class Conflict(AuralithError):
     status, code = 409, "conflict"
 
 
+class ConfigChanged(AuralithError):
+    status, code = 409, "config_changed"
+
+
 class Invalid(AuralithError):
     status, code = 422, "invalid"
 
