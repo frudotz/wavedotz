@@ -2,7 +2,7 @@
 
 Her özellik sohbet mesajıyla kullanılır; ayrı özellik menüleri ya da düğmeleri yoktur.
 
-1. FL Studio'da projenin kayıtlı bir `.flp` dosyası olmalı (yeni projeyi bir kez `Ctrl+S` ile kaydet). Canlı değişiklikler kaydedilmemiş düzenleme varken de uygulanabilir; ses ekleme ve Playlist dizme için proje kayıtlı olmalıdır.
+1. FL Studio'da projenin kayıtlı bir `.flp` dosyası olmalı (yeni projeyi bir kez `Ctrl+S` ile kaydet). Canlı değişiklikler kaydedilmemiş düzenleme varken de uygulanabilir; Playlist dizme için proje kayıtlı olmalıdır.
 2. Sohbete isteğini yaz: "Kick'i 2 dB kıs", "Pattern 2'ye 8 barlık bas yaz", "Mix nasıl duyuluyor, dinle", "Bu ritme kick ve snare ekleyip 16 ölçü diz".
 3. Planı incele. Küçük değişiklikler hemen uygulanır, orta ve üstü riskliler onay bekler.
 4. **Durdur** yeni işlemi engeller. Uygulanmış işlemler durur, revizyonlardan geri dönebilirsin.
@@ -26,7 +26,8 @@ Her özellik sohbet mesajıyla kullanılır; ayrı özellik menüleri ya da dü�
 - Tam şarkı ölçümü, seviye eşitlenmiş A/B ve mastering için FL Studio'dan WAV dışa aktar ve revizyona ekle (klasörü önce Ayarlar'da izinli klasörlere yaz; kısa dinleme kaydından master alınmaz). Ölçüm kulağın yerini tutmaz, son dinleme sende.
 
 **Ses kütüphanesi, ses kanalı ekleme ve Playlist dizme.** **Ayarlar > Ses kütüphanesi**'nden drum kit ve sample pack'lerinin ana klasörünü seç; seçmezsen kurulu FL Studio'nun `Data` klasörü kullanılır. Dosyaların değişmez.
-- Sohbetten ses kanalı ekleme ya da Playlist dizme istediğin zaman Auralith bunu kayıtlı projeden yeni bir `.flp` kopyasında (`<proje> (Auralith 1).flp` gibi) yapar; kaynak `.flp` ve açık proje değişmez. Yeni kopyayı FL Studio'da **File > Open** ile açarsın. Projede kaydedilmemiş değişiklik varsa önce "beğendim" yaz ya da `Ctrl+S` ile kaydet. Bir planda en çok 16 ses kanalı eklenebilir; aynı planda yalnız pattern, nota ve mixer işlemleri yer alabilir.
+- Sohbetten ses istediğinde açık projeye yeni kanal olarak eklenir. Şarkı çalmıyorken iste; FL'nin tarayıcısı görünür ve **ALL** sekmesinde olmalı. Ses, `Belgeler\Image-Line\FL Studio\Audio\Recorded\Auralith` klasörüne kopyalanır; proje bu dosyayı kullandığı için silme. Eklenen kanalı kaldırmak için FL'de elle sil. 808 gibi seslerde vuruşlar üst üste biniyorsa kanalda **Cut itself**'i elle aç.
+- Playlist dizme istediğinde Auralith bunu kayıtlı projeden yeni bir `.flp` kopyasında (`<proje> (Auralith 1).flp` gibi) yapar; kaynak `.flp` ve açık proje değişmez. Yeni kopyayı FL Studio'da **File > Open** ile açarsın. Projede kaydedilmemiş değişiklik varsa önce "beğendim" yaz ya da `Ctrl+S` ile kaydet. Bir planda en çok 16 ses kanalı eklenebilir; aynı planda yalnız pattern, nota ve mixer işlemleri yer alabilir.
 - Model yalnız ses listesi önerdiyse **Kit klasörünü aç** seçilen sesleri tek klasöre kopyalar; Channel Rack'e sürükleyebilirsin. Enstrüman (synth/VST) yüklenmez, enstrümanı sen eklersin.
 
 **Pluginler.** Kurulu pluginler FL'nin Plugin Manager kayıtlarından okunur ve işlevlerine ayrılır (EQ, kompresör, reverb…). Harici efektin varsa stock yerine o önerilir. Yanlış ya da "Bilinmiyor" görünen işlevi Ayarlar'dan düzelt. Yeni plugin kurunca önce FL'de Plugin Manager ile tara. Efekt eklemek her zaman onay ister ve bir planda en çok 3 efekt eklenir, çünkü komutla kaldırılamaz. Eklenen efektin ayarlarını sen yaparsın.

@@ -26,7 +26,7 @@ Durum: kabul, 2026-12-30. FL Studio 26.2.3 ile `tests/e2e/test_real_fl.py` geçt
 - Yazmak için proje kaydedilmiş olmak zorunda değildir (kullanıcı kararı). Kontrol noktası son kaydın kopyası ve canlı alanlardır; hiç kaydedilmemiş bir revizyona sonradan dönülemez. Nota değiştiren planda hedef notalar plan hazırlanırken okunur; onaya kadar değişirse plan uygulanmaz. Bu iki kural yukarıdaki kaydedilmiş dosya izi kuralının yerine geçer.
 - FL, açık projenin tam yolunu bildirmez. Aynı adda birden çok proje bulunursa yazma reddedilir; projeyi farklı adla kaydetmek gerekir.
 
-**Dosya kopyası (`daw/flp_file.py`).** Ses kanalı ekleme ve Playlist dizme, kayıtlı `.flp`'nin yeni bir kopyasında yapılır. Kopya geri okunup beklenenle karşılaştırılır; kaynak ve açık proje değişmez, kopyayı FL'de kullanıcı açar. Kaydedilmemiş değişiklik varsa hazırlanmaz. Ses ve otomasyon klipleri yerinde kalır.
+**Dosya kopyası (`daw/flp_file.py`).** Playlist dizme ve aynı plandaki ses kanalları, kayıtlı `.flp`'nin yeni bir kopyasında yapılır. Kopya geri okunup beklenenle karşılaştırılır; kaynak ve açık proje değişmez, kopyayı FL'de kullanıcı açar. Kaydedilmemiş değişiklik varsa hazırlanmaz. Ses ve otomasyon klipleri yerinde kalır.
 
 **Ses kaydı.** Windows süreç kaydıyla yalnız FL'nin sesi alınır. Kayıt, FL'nin Windows ses düzeyinden geçtiği için seviye eşitlenir; LUFS ve tepe mix'in gerçek seviyesi sayılmaz. FL çalıyorsa çalmaya dokunulmaz.
 
@@ -35,3 +35,5 @@ Durum: kabul, 2026-12-30. FL Studio 26.2.3 ile `tests/e2e/test_real_fl.py` geçt
 **Efekt ekleme.** Onaylanan plan, plugin'in kayıt dosyasının göreli yolunu ve özetini taşır. Dosya onaydan sonra değiştiyse efekt yüklenmez.
 
 **Pencere.** Arayüz FL sürecinin içinde değildir (`widget.py`). Ayrı ikon ve panel penceresi, FL öndeyken üstte tutulur. FL içi VST arayüzü seçilmedi: önceki sürümün eklentisi ve kaynağı elimizde yok, ayrıca çöken bir eklenti FL'yi de düşürür.
+
+**Açık projeye ses (`daw/browser.py`).** FL'nin betik API'si ses yükleyemez. Ses, benzersiz adla `Audio\Recorded\Auralith` altına kopyalanır, FL tarayıcısının arama kutusunda aranır ve öğe menüsünden "Open in new channel" seçilir. Fare ve klavye kullanılmaz; iletiler yalnız ilgili FL penceresine gider. Seçilen sesin adı menü açılmadan, kanal ise açıldıktan sonra okunup doğrulanır. Listede gezinilmez: FL her durakta sesi çalar. Menü sırası FL 26.2.3'e göredir; sürüm değişirse yeniden denenmelidir. Eklenen kanal komutla silinemez. `cut_self` açık projede ayarlanamaz. Aynı menünün Playlist seçeneği klibi hep 1. ölçüye koyduğu için diziliş kopyada kalır.

@@ -79,7 +79,8 @@ class Gateway:
     @staticmethod
     def _hidden(snap: Snapshot, op) -> bool:
         """Projede olabilecek ama snapshot'ın göstermediği notaları ezer mi."""
-        return op.type == "write_notes" and any(p.index == op.pattern and p.notes is None for p in snap.patterns)
+        return (op.type == "write_notes" and any(c.index == op.channel for c in snap.channels)  # yeni kanal boştur
+                and any(p.index == op.pattern and p.notes is None for p in snap.patterns))
 
     def _note_digests(self, snap: Snapshot, operations: list) -> dict[str, str | None]:
         with self.lock:
@@ -165,6 +166,12 @@ class Gateway:
             notes = self._note_digests(state, plan.proposal.operations)
             if notes and plan.saved_state != json.dumps(notes, sort_keys=True):
                 raise StaleRevision("Hedef notalar bu plandan sonra değişti; plan uygulanmadı.")
+
+            if hasattr(self.daw, "stage"):
+                try:
+                    self.daw.stage(plan.proposal.operations)
+                except (DawError, OSError) as e:
+                    raise Unavailable(f"Sesler hazırlanamadı, işlem yapılmadı. {e}") from e
 
             done = 0
             for n, op in enumerate(plan.proposal.operations):

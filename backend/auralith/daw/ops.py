@@ -55,7 +55,7 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
         if op.channel != len(s.channels):
             raise Invalid(f"Yeni kanalın numarası {len(s.channels)} olmalı.")
         row = _find(s.mixer, op.mixer_track, "Mixer kanalı")
-        s.channels.append(ChannelState(index=op.channel, name=op.name, volume=0.78, mixer_track=op.mixer_track))
+        s.channels.append(ChannelState(index=op.channel, name=op.name, volume=0.78125, mixer_track=op.mixer_track))
         target, before, after = f"Kanal {op.channel} → Mixer {row.index}", None, f"{op.name}: {op.file or op.sample}"
     elif op.type == "arrange_patterns":
         busy: dict[int, int] = {}
@@ -159,9 +159,10 @@ def check_scope(op: Operation, scope: Scope) -> None:
     limited = any(x is not None for x in (scope.channels, scope.mixer_tracks, scope.patterns))
     if op.type == "set_tempo" and limited:
         raise Forbidden("Tempo bütün projeyi etkiler; seçili alanın dışında.")
-    if op.type in FILE_ONLY and limited:
+    whole = op.type in ("add_sample_channel", *FILE_ONLY)
+    if whole and limited:
         raise Forbidden("Ses ekleme ve diziliş bütün projeyi etkiler; seçili alanın dışında.")
-    if op.type in ("create_pattern", "write_notes", *FILE_ONLY) and not scope.allow_arrangement:
+    if (whole or op.type in ("create_pattern", "write_notes")) and not scope.allow_arrangement:
         raise Forbidden("Bu çalışmada aranje ve nota değişikliği kapalı.")
     # Yalnız mixer seçildiyse kanal ve pattern de kapsam dışıdır.
     for attr, allowed, what in (("channel", scope.channels, "Kanal"), ("track", scope.mixer_tracks, "Mixer kanalı"),
@@ -175,7 +176,7 @@ def check_scope(op: Operation, scope: Scope) -> None:
 def classify(snap: Snapshot, op: Operation) -> Risk:
     if op.type == "load_effect":
         return Risk.R3  # komutla kaldırılamıyor; her modda onay ister
-    if op.type in ("set_tempo", "route_channel", *FILE_ONLY):
+    if op.type in ("set_tempo", "route_channel", "add_sample_channel", *FILE_ONLY):
         return Risk.R2
     if getattr(op, "track", None) == 0:
         return Risk.R2
@@ -198,7 +199,7 @@ def review(snap: Snapshot, proposal: Proposal, scope: Scope, caps: dict[str, Cap
         raise Invalid(f"Tek seferde en çok {MAX_CHANNELS} ses kanalı eklenebilir; en gerekli olanları seç.")
     other = {op.type for op in proposal.operations} - IN_FILE
     if file_plan(proposal) and other:
-        raise Invalid(f"Ses ekleme ve diziliş yeni bir dosyada yapılır; aynı planda {', '.join(sorted(other))} olamaz.")
+        raise Invalid(f"Diziliş yeni bir dosyada yapılır; aynı planda {', '.join(sorted(other))} olamaz.")
     risk, diff, state = Risk.R0, [], snap
     for n, op in enumerate(proposal.operations, 1):
         cap = REQUIRED_CAPABILITY[op.type]
