@@ -24,10 +24,8 @@ export const mountHeader = (header) => header.prepend(faces(HEADER, "0 0 450 148
 
 export function mountSend(button) {
   const icon = s("svg", { viewBox: "0 0 40 40", "aria-hidden": "true", class: "send-icon" });
-  for (const cls of ["mark mark-back", "mark"]) {
-    icon.append(s("path", { d: "M20 32V9M9 19L20 8l11 11", class: `go ${cls}` }));
-    icon.append(s("path", { d: "M13 13h14v14H13z", class: `halt ${cls}` }));
-  }
+  icon.append(s("path", { d: "M20 32V9M9 19L20 8l11 11", class: "go mark" }));
+  icon.append(s("path", { d: "M13 13h14v14H13z", class: "halt mark" }));
   button.replaceChildren(
     faces([["30,0 104,0 104,74 0,74", 2], ["30,0 104,0 66,38", 1], ["104,0 104,74 66,38", 3]], "0 0 104 74"),
     icon,
