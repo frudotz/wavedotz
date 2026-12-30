@@ -130,6 +130,7 @@ def fl(tmp_path):
     b.on_save = lambda: flp.write_bytes(flp.read_bytes() + b"+")
     daw = FlMcpDaw(flp, b, b.roll, lambda: "sarki.flp", lambda name: [], roll_visible=lambda: b.roll_open)
     daw.pause = 0
+    daw.reload = lambda path: False
     yield b, Gateway(store, daw), flp
     store.db.close()
 
@@ -323,6 +324,23 @@ def test_save_waits_while_fl_moves_the_old_file_away(fl, monkeypatch):
     monkeypatch.setattr(flmcp, "_trace", trace)
     gw.daw.save()
     assert len(seen) == 3 and not b.dirty
+
+
+def test_menu_reload_needs_no_restart(playlist):
+    b, gw, flp = playlist
+    gw.daw.relaunch = lambda *a: pytest.fail("FL kapatıldı")
+    gw.daw.reload = lambda path: path.read_bytes().endswith(b"|dizi")
+    assert execute(gw, ARRANGE).status == "applied"
+
+
+def test_only_the_first_recent_project_row_is_accepted():
+    from auralith.daw.browser import under_header
+    menu = [1] * 60 + [5] + [1] * 20 + [7] * 14 + [1] * 60  # satırlar, ince ayraç, başlık şeridi, son projeler
+
+    def lit(at):
+        return [9 if at <= y < at + 19 else c for y, c in enumerate(menu)]
+    assert under_header(menu, lit(95))
+    assert not under_header(menu, lit(114)) and not under_header(menu, lit(62)) and not under_header(menu, menu)
 
 
 def test_file_is_put_back_when_fl_does_not_close(playlist):

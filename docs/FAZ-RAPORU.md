@@ -18,7 +18,7 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | Mixer'a efekt ekleme, ayarını değiştirme | Destekleniyor | Geçti (stock efektler). Harici VST denenmedi |
 | Enstrüman ekleme | PARTIAL (tarayıcı üzerinden) | Geçti (3x Osc). Harici VST denenmedi |
 | Son değişikliği canlı geri alma | PARTIAL (Auralith açık kaldığı sürece) | Enstrüman, ses, pattern, nota, efekt ve iki EQ ayarı tek planda eklendi, eksiksiz geri alındı |
-| Kontrol noktası, alanların geri yazılması | PARTIAL (eski .flp için FL yeniden açılır) | Geçti |
+| Kontrol noktası, alanların geri yazılması | PARTIAL (eski .flp yeniden yüklenir) | Geçti |
 | Beğenilince projeyi kaydetme | PARTIAL (eski dosya yedeklenir) | Gerçek bir şarkının kopyasında bir kez geçti; yedek eski dosyayla aynı çıktı |
 | Susturma, adlandırma, pattern oluşturma | SUPPORTED / PARTIAL | Yalnız taklit köprü |
 | Ses yakalama ve dinletme | SUPPORTED (Windows) | Gerçek FL ve Antigravity ile sohbetten geçti |
@@ -26,7 +26,7 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | Eski ve yeni hâli karşılaştırıp düzeltme | SUPPORTED (izinle) | Gerçek FL'de ilk turda geçti; düzeltme turu ve kullanıcıya sorma yalnız otomatik testle sınandı |
 | İşleri üç modele dağıtma | SUPPORTED | Gerçek çalışmada Codex ve Claude planladı, Antigravity dinledi |
 | Açık projeye ses kanalı ekleme | PARTIAL (`cut_self` doğrulanmadı) | Arka arkaya iki sesle sürücü düzeyinde geçti; sohbetten uçtan uca denenmedi |
-| Playlist dizme | PARTIAL (FL kapanıp yeniden açılır) | Bir şarkının kopyasında sohbetten geçti: 28 klip 15'e indi, diğer satırlar aynı kaldı, "geri al" önceki dizilişi getirdi |
+| Playlist dizme | PARTIAL (proje yeniden yüklenir) | Bir şarkının kopyasında sohbetten geçti: 28 klip 15'e indi, diğer satırlar aynı kaldı, "geri al" önceki dizilişi getirdi |
 | Render | UNSUPPORTED (WAV elle eklenir) | Yok |
 
 ## Fazlar
