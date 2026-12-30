@@ -14,6 +14,7 @@ const ROLE_LABELS = {
   producer: "Prodüktör",
   mix_engineer: "Miksaj",
   critic: "Eleştirmen",
+  listener: "Dinleyici",
   curator: "Küratör",
 };
 
@@ -54,6 +55,8 @@ const OP_LABELS = {
   create_pattern: "Pattern oluştur",
   write_notes: "Nota yaz",
   load_effect: "Efekt ekle",
+  add_sample_channel: "Ses ekle",
+  arrange_patterns: "Playlist dizilişi",
 };
 
 const NON_PLAYABLE_EXTS = new Set([".wv", ".aif", ".aiff"]);
@@ -236,6 +239,8 @@ export function applyRunEvent(item, event) {
     case "render.ready":
     case "analysis.ready":
     case "project.saved":
+    case "audio.capture":
+    case "file.ready":
     case "restore.completed":
       if (data.message) item.notices.push({ kind: "info", text: data.message });
       break;

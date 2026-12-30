@@ -79,6 +79,8 @@ class Services:
         self.library = catalog or Catalog(lambda: self.config)
         if hasattr(self.daw, "find_effect"):
             self.daw.find_effect = self.library.effect_preset
+        if hasattr(self.daw, "find_sample"):
+            self.daw.find_sample = self.library.file
         self.open_folder: Callable[[str], None] = getattr(os, "startfile", lambda p: None)
         self.engine = Engine(self.store, self.gateway, self.providers, lambda: self.config, self.recall,
                              self.library)
@@ -210,6 +212,8 @@ class Services:
         art = self.store.artifact(artifact_id)
         if art["kind"] != "render":
             raise Conflict("Master yalnız render kaydından alınır.")
+        if art["analysis"] and "kayıt" in art["analysis"]["metrics"]:
+            raise Conflict("Bu kısa bir dinleme kaydı. Master için şarkının tamamını WAV olarak dışa aktarıp ekle.")
         src = self.store.artifact_path(artifact_id)
         dst = src.with_name(new_id("master") + ".wav")
         result = mastering.master(src, dst, profile)

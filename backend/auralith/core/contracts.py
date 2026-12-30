@@ -209,10 +209,34 @@ class LoadEffect(Strict):
     preset: str = Field(default="", max_length=600)  # sunucu doldurur: onaylanan kaydın yolu ve özeti
 
 
+class AddSampleChannel(Strict):
+    """Kütüphanedeki bir sesle yeni sampler kanalı. Yalnız projenin yeni dosya kopyasında yapılabilir."""
+    type: Literal["add_sample_channel"] = "add_sample_channel"
+    channel: int = Field(ge=0, description="Son kanaldan sonraki ilk boş numara")
+    sample: str = Field(min_length=1, max_length=40, description="SESLER listesindeki kimlik")
+    name: str = Field(min_length=1, max_length=64)
+    mixer_track: int = Field(ge=0, le=500)
+    cut_self: bool = Field(default=True, description="Yeni nota öncekini keser; davul ve 808 için true")
+    file: str = Field(default="", max_length=300)  # sunucu doldurur: sesin adı
+
+
+class Clip(Strict):
+    pattern: int = Field(ge=1, le=999)
+    track: int = Field(ge=1, le=500)
+    start_bar: int = Field(ge=1, le=2000, description="1'den başlar")
+    bars: int = Field(ge=1, le=512, description="Pattern'den uzunsa pattern yinelenir")
+
+
+class ArrangePatterns(Strict):
+    """Playlist'teki bütün pattern kliplerini bu listeyle değiştirir; ses ve otomasyon klipleri kalır."""
+    type: Literal["arrange_patterns"] = "arrange_patterns"
+    clips: list[Clip] = Field(min_length=1, max_length=1000)
+
+
 Operation = Annotated[
     SetTempo | SetChannelVolume | SetChannelPan | SetChannelMute | RenameChannel | RouteChannel
     | SetMixerVolume | SetMixerPan | SetMixerMute | RenameMixerTrack | CreatePattern | WriteNotes
-    | LoadEffect,
+    | LoadEffect | AddSampleChannel | ArrangePatterns,
     Field(discriminator="type"),
 ]
 
@@ -226,7 +250,12 @@ REQUIRED_CAPABILITY = {
     "set_mixer_mute": "mixer.write", "rename_mixer_track": "mixer.write",
     "create_pattern": "pattern.write", "write_notes": "pianoroll.write",
     "load_effect": "plugin.load",
+    "add_sample_channel": "sample.load", "arrange_patterns": "playlist.write",
 }
+# Açık projede yapılamaz: böyle bir işlem içeren plan bütünüyle yeni bir proje dosyasına yazılır.
+FILE_ONLY = {"add_sample_channel", "arrange_patterns"}
+IN_FILE = FILE_ONLY | {"create_pattern", "write_notes", "set_mixer_volume", "set_mixer_pan", "set_mixer_mute",
+                       "rename_mixer_track"}
 
 
 # --- ajan sözleşmesi -----------------------------------------------------
@@ -251,10 +280,17 @@ class SamplePick(Strict):
     name: str = Field(default="", max_length=300)  # sunucu doldurur
 
 
+class ListenRequest(Strict):
+    """Model, öneriden önce şarkının bir bölümünü duymak istiyor."""
+    start_bar: int = Field(default=1, ge=1, le=2000)
+    seconds: float = Field(default=15, ge=5, le=30)
+
+
 class Proposal(Strict):
     """Ajanın tek çıktısı."""
     # Kullanıcının mesajı bir önceki değişiklik hakkında ne diyor; "liked" projeyi kaydettirir
     verdict: Literal["liked", "disliked"] | None = None
+    listen: ListenRequest | None = None
     summary: str = Field(min_length=1, max_length=4000)
     operations: list[Operation] = Field(default_factory=list, max_length=200)
     samples: list[SamplePick] = Field(default_factory=list, max_length=32)

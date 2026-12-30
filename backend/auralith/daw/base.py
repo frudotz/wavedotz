@@ -15,6 +15,10 @@ class DawDisconnected(DawError):
     """Köprü yok ya da yanıt vermiyor; yazma durmalı."""
 
 
+class DawDirty(DawError):
+    """Kaydedilmemiş değişiklik var; model değil kullanıcı çözebilir."""
+
+
 class DawAdapter(Protocol):
     name: str
 
@@ -45,6 +49,17 @@ class DawAdapter(Protocol):
 
     def note_digest(self, pattern: int, channel: int) -> str | None:
         """Snapshot'ın göstermediği notaların özeti. Snapshot notaları içeriyorsa gerekmez: None."""
+
+    def capture(self, target: Path, seconds: float, start_bar: int | None) -> float:
+        """Yalnız DAW'ın sesini WAV'a kaydeder; kaydın başladığı ölçüyü döndürür.
+
+        Kullanıcı zaten çalıyorsa çalmaya dokunmaz, o anı kaydeder."""
+
+    def layout(self) -> dict | None:
+        """Kayıtlı dosyadan notalar ve Playlist; okunamıyorsa None."""
+
+    def prepare(self, operations: list[Operation], expected: Snapshot, dry_run: bool = False) -> Path:
+        """İşlemleri projenin yeni bir dosya kopyasında yapar; açık projeye ve dosyasına dokunmaz."""
 
     def render(self, target: Path, timeout: float) -> Path:
         """Tam mix WAV yazar."""
