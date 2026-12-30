@@ -22,6 +22,7 @@ class Bridge:
                                     slide=True, porta=False, muted=False, pitchofs=7, release=.4, fcut=.6, fres=.3)]}
         self.lie = False
         self.asleep = False
+        self.roll_open, self.stuck, self.roll_channel = False, False, 0
         self.shown_as = "Pro-Q 3 (FabFilter)"
 
     def is_connected(self):
@@ -31,6 +32,9 @@ class Bridge:
         if not self.up:
             raise RuntimeError(f"{action}: bridge unavailable")
         area, name = action.split(".")
+        if action == "ui.hideWindow":
+            self.roll_open = self.stuck
+            return {"hidden": p["name"]}
         if action == "project.metadata":
             return {"tempo": self.tempo, "has_unsaved_changes": self.dirty, "selected_pattern": self.selected}
         if action == "mixer.snapshot":
@@ -62,7 +66,9 @@ class Bridge:
     def roll(self, actions, channel, pattern, **_):
         self.selected = pattern
         self.dirty = True  # gerçek FL 26.2.3 davranışı: okumak bile işaretler
-        key = (pattern, channel)
+        if not self.roll_open:  # gerçek FL 26.2.3: açık piyano rulosu seçilen kanala geçmez
+            self.roll_open, self.roll_channel = True, channel
+        key = (pattern, self.roll_channel)
         for a in actions:
             if a["action"] == "import_notes":
                 assert a["clear_first"]
@@ -86,7 +92,8 @@ def fl(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     store = Store(Database(home / "a.db"), home)
-    yield b, Gateway(store, FlMcpDaw(flp, b, b.roll, lambda: "sarki.flp", lambda name: [])), flp
+    yield b, Gateway(store, FlMcpDaw(flp, b, b.roll, lambda: "sarki.flp", lambda name: [],
+                                  roll_visible=lambda: b.roll_open)), flp
     store.db.close()
 
 
@@ -182,6 +189,32 @@ def test_created_pattern_cannot_be_removed_so_human_is_told(fl):
     out = execute(gw, {"type": "create_pattern", "pattern": 2, "name": "Yeni"},
                   {"type": "write_notes", "pattern": 2, "channel": 1, "notes": NOTES["notes"]})
     assert out.status == "needs_human" and "sarki.flp" in out.message
+
+
+def test_leftover_empty_pattern_is_named_after_rollback(fl):
+    b, gw, _ = fl
+    real = b.call
+    b.call = lambda action, **p: {"ok": False, "error": "x"} if action == "transport.setTempo" else real(action, **p)
+    out = execute(gw, {"type": "create_pattern", "pattern": 2, "name": "Yeni"},
+                  {"type": "write_notes", "pattern": 2, "channel": 1, "notes": NOTES["notes"]},
+                  {"type": "set_tempo", "bpm": 150})
+    assert out.status == "needs_human" and "elle sil: 2 (Yeni)" in out.message and not b.notes[(2, 1)]
+
+
+def test_notes_reach_each_channel_of_the_pattern(fl):
+    b, gw, _ = fl
+    b.roll_open = True  # kullanıcı başka kanalın piyano rulosunu açık bırakmış
+    other = {**NOTES, "channel": 1, "notes": [{**NOTES["notes"][0], "pitch": 50}]}
+    assert execute(gw, NOTES, other).status == "applied"
+    assert [b.notes[(1, c)][0]["midi"] for c in (0, 1)] == [40, 50]
+
+
+def test_piano_roll_that_stays_open_blocks_note_writes(fl):
+    b, gw, _ = fl
+    b.roll_open = b.stuck = True
+    with pytest.raises(Unavailable, match="kapatılamadı"):
+        execute(gw, NOTES)
+    assert b.notes[(1, 0)][0]["midi"] == 36
 
 
 def test_old_revision_is_prepared_as_a_new_file(fl):

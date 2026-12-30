@@ -85,6 +85,28 @@ def window_project_name() -> str | None:
     return found[0] if len(windows) == len(found) == 1 else None
 
 
+def piano_roll_visible() -> bool:
+    """FL'de açık piyano rulosu penceresi var mı (ana pencerenin içinde ya da ayrılmış)."""
+    if os.name != "nt":
+        return False
+    user32, found = ctypes.windll.user32, []
+    proto = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    @proto
+    def visit(hwnd, _):
+        cls, title = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(ctypes.c_void_p(hwnd), cls, 64)
+        if cls.value == "TFruityLoopsMainForm":
+            user32.EnumChildWindows(ctypes.c_void_p(hwnd), visit, None)
+        elif cls.value == "TEventEditForm" and user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+            user32.GetWindowTextW(ctypes.c_void_p(hwnd), title, 64)
+            if title.value.startswith("Piano roll"):
+                found.append(hwnd)
+        return True
+    user32.EnumWindows(visit, None)
+    return bool(found)
+
+
 def find_projects(name: str) -> list[Path]:
     """Bu adı taşıyan proje dosyaları: FL'nin son açılanlar listesi ve Projects klasörü."""
     hits: list[Path] = []
@@ -140,7 +162,8 @@ class FlMcpDaw:
     name = "flmcp"
 
     def __init__(self, project_file: Path | None = None, client: Any = None, piano_roll: Any = None,
-                 window_name=window_project_name, find=find_projects, fl_dir: Path | None = None):
+                 window_name=window_project_name, find=find_projects, fl_dir: Path | None = None,
+                 roll_visible: Callable[[], bool] = piano_roll_visible):
         if client is None:
             try:
                 from fl_studio_mcp import file_bridge
@@ -150,6 +173,7 @@ class FlMcpDaw:
             client, piano_roll = BridgeClient(timeout=10), file_bridge.stage_and_run
         self.client, self.piano_roll = client, piano_roll
         self.project_file, self.window_name, self.find = project_file, window_name, find
+        self.roll_visible = roll_visible
         # son kontrol noktasından beri ezilen ham notalar ve yerlerine yazdıklarımızın özeti
         self._undo: list[list] = []
         self._created: set[int] = set()  # son kontrol noktasından beri açtığımız patternler
@@ -303,6 +327,7 @@ class FlMcpDaw:
 
     def _roll(self, pattern: int, channel: int, actions: list[dict]) -> list[dict]:
         """İşlemleri çalıştırır; hedefteki notaların ham durumunu (pan, renk, slide… dahil) döndürür."""
+        self._close_roll()
         self._same_project()
         try:
             r = self.piano_roll(actions, wait_sec=5.0, channel=channel, pattern=pattern, require_target=True,
@@ -312,6 +337,15 @@ class FlMcpDaw:
         if not r.get("ok"):
             raise DawError(f"Nota betiği çalışmadı: {r.get('error') or r.get('note') or 'yanıt yok'}")
         return r["state"]["notes"]
+
+    def _close_roll(self) -> None:
+        """Açık piyano rulosu seçilen kanala geçmez (26.2.3), betik eski kanala yazardı. Kapanınca doğru açılır."""
+        self._call("ui.hideWindow", name="piano_roll")
+        end = time.monotonic() + 2
+        while self.roll_visible():
+            if time.monotonic() > end:
+                raise DawError("Piyano rulosu kapatılamadı; notalar yanlış kanala gidebileceği için işlem yapılmadı.")
+            time.sleep(0.02)
 
     def _write_notes(self, pattern: int, channel: int, notes: list[Note], expect: str | None) -> str:
         return self._replace(pattern, channel, [{"midi": n.pitch, "time_quarters": n.start_beat, "velocity": n.velocity,
@@ -452,6 +486,10 @@ class FlMcpDaw:
                      for a, b in zip(now.mixer, want.mixer) if Counter(a.plugins) - Counter(b.plugins)]
             if added:
                 raise DawError("Eklenen efekt komutla kaldırılamıyor, elle kaldır: " + "; ".join(added) + ".")
+            left = [f"{p.index} ({p.name})" for p in now.patterns if p.index in self._created]
+            if left:
+                raise DawError("Kalan her şey geri alındı. Açılan boş pattern komutla silinemiyor, elle sil: "
+                               + ", ".join(left) + ".")
 
     def _copy_out(self, checkpoint: Path) -> Path:
         """Arşiv kopyası düzenlenmesin diye projenin yanına yeni bir dosya koyar; üzerine yazmaz."""
