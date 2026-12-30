@@ -6,8 +6,9 @@ nota betiği tetikleyicisi çağrılır. Köprü FL içinde sabit bir işlem lis
 FL'nin API sınırları yüzünden:
 - Açık proje yalnız kullanıcı sonucu beğenince kaydedilir. Kontrol noktası diskteki son kaydın
   kopyası ve canlı alanların okunmuş hâlidir; kaydedilmemiş değişiklikler kopyada yoktur.
-- Kanala ses ekleme ve Playlist dizme açık projede yapılamaz; kayıtlı dosyanın yeni bir kopyasında yapılır
-  (flp_file.py) ve kopyayı FL'de kullanıcı açar.
+- Ses, FL'nin tarayıcısı üzerinden açık projeye eklenir (browser.py).
+- Playlist dizme açık projede yapılamaz; kayıtlı dosyanın yeni bir kopyasında yapılır (flp_file.py) ve kopyayı
+  FL'de kullanıcı açar.
 - Geri dönüş .flp'yi yeniden açamaz; değiştirdiğimiz alanları eski değerlerine yazar ve
   Gateway sonucu geri okuyarak doğrular.
 """
@@ -28,11 +29,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ..core.contracts import (CAPABILITY_NAMES, Capability, ChannelState, MixerTrackState, Note, Operation,
+from ..core.contracts import (CAPABILITY_NAMES, AddSampleChannel, Capability, ChannelState, MixerTrackState, Note, Operation,
                               PatternState, Snapshot, Support, new_id)
 from ..library import fl_paths
 from ..library.plugins import vendor_of
-from . import flp_file, ops
+from . import browser, flp_file, ops
 from .base import DawDirty, DawDisconnected, DawError
 
 OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
@@ -40,7 +41,7 @@ NOTE_EXTRA = ("velocity", "pan", "release", "fcut", "fres", "color", "pitchofs",
 LOST = re.compile(r"unavailable|status unknown|timed out|no response", re.I)
 NO_FILE = ("Açık projenin dosyası belirlenemedi. Yeni kaydedildiyse Ayarlar'dan yolunu yaz. Aynı adda başka projen "
            "varsa FL açık olanın yolunu bildirmediği için projeyi farklı bir adla kaydet.")
-READS = {"project.metadata", "mixer.snapshot", "channels.all", "patterns.list"}
+READS = {"project.metadata", "mixer.snapshot", "channels.all", "patterns.list", "transport.status"}
 CAPS: dict[str, tuple[Support, str, str]] = {
     "project.read": (PART, "Kanal, mixer ve pattern listesi okunur", "Notalar ve playlist yalnız kayıtlı dosyadan okunur"),
     "tempo.write": (OK, "Geri okunur", ""),
@@ -55,7 +56,7 @@ CAPS: dict[str, tuple[Support, str, str]] = {
     "plugin.read": (PART, "Yalnız mixer efektlerinin adları", ""),
     "plugin.write": (NO, "Parametre birimleri doğrulanmadı", "Öneriyi elle uygula"),
     "plugin.load": (PART, "Efekt ilk boş yuvaya eklenir, yuva geri okunur", "Efekti elle kaldır; FL API'si kaldıramaz"),
-    "sample.load": (PART, "Projenin yeni dosya kopyasına eklenir ve geri okunur", "Kopyayı FL'de File > Open ile aç"),
+    "sample.load": (PART, "FL'nin tarayıcısından açık projeye eklenir ve geri okunur", "Sesi Channel Rack'e sürükle"),
     "audio.capture": (OK, "Windows, yalnız FL Studio'nun sesini kaydeder", "WAV olarak dışa aktar"),
     "render": (NO, "FL açıkken komutla render alınamıyor", "WAV dışa aktarıp panelden ekle"),
     "checkpoint": (PART, "Son kaydedilen .flp'nin kopyası ve canlı alanlar", "Kaydedilmemiş değişiklik kopyada yok"),
@@ -187,6 +188,8 @@ class FlMcpDaw:
         self.find_effect: Callable[[str, str], Path | None] = lambda name, record: None  # ad, kayıt -> .fst (Services bağlar)
         self.find_sample: Callable[[str], Path] | None = None  # kimlik -> ses dosyası (Services bağlar)
         self.recorder = recorder
+        self.loader: Any = None  # ses kanalı ekleyici; ilk kullanımda açılır
+        self._loaded = 0  # son kontrol noktasından beri eklediğimiz kanallar
         self.held: Any = None  # tek yazar kilidi (services.make_daw)
         self._open: str | None = None  # son okunan projenin dosya adı
         self._base: Path | None = None  # _undo'nun geçerli olduğu kopya
@@ -305,9 +308,35 @@ class FlMcpDaw:
                     return self._write_notes(op.pattern, op.channel, op.notes, notes)
                 case "load_effect":
                     return self._load_effect(op.track, op.plugin, op.preset)
+                case "add_sample_channel":
+                    self._add_sample(op)
                 case _:
                     raise DawError(f"Tanınmayan işlem: {op.type}")
         return None
+
+    def stage(self, operations: list[Operation]) -> None:
+        """Eklenecek sesleri bir kez, yazma başlamadan hazırlar."""
+        picks = [op.sample for op in operations if op.type == "add_sample_channel"]
+        if not picks:
+            return
+        with self._lock:
+            self._same_project()
+            if not self.find_sample:
+                raise DawError("Ses kütüphanesi bağlı değil.")
+            self.loader = self.loader or browser.SampleLoader(self._call)
+            self.loader.ready()
+            if browser.stage([self.find_sample(p) for p in picks], fl_paths.user_dir()):
+                self.loader.refresh()
+
+    def _add_sample(self, op: AddSampleChannel) -> None:
+        if not self.loader or not self.find_sample:
+            raise DawError("Ses hazırlanmadı; yeniden iste.")
+        if len(self._call("channels.all")["channels"]) != op.channel:
+            raise DawError("Kanal sayısı bu sırada değişti; ses eklenmedi.")
+        self.loader.load(browser.token(self.find_sample(op.sample)))
+        self._loaded += 1
+        self._call("channels.setName", index=op.channel, name=op.name)
+        self._call("channels.routeToMixer", index=op.channel, mixer_track=op.mixer_track)
 
     def _load_effect(self, track: int, name: str, record: str) -> str:
         preset = self.find_effect(name, record)
@@ -454,6 +483,7 @@ class FlMcpDaw:
             (target / "durum.json").write_text(snap.model_dump_json(), encoding="utf-8")
             self._undo.clear()
             self._created.clear()
+            self._loaded = 0
             self._base, self._copied = out, before
             return out
 
@@ -476,7 +506,7 @@ class FlMcpDaw:
             changed = ops.mismatches(expected, now, exact=True) if expected else []
             if changed:
                 raise DawError("Proje bu sırada elle değiştirildi; geri alma yapılmadı: " + "; ".join(changed[:3]))
-            if len(now.channels) != len(want.channels) or len(now.mixer) != len(want.mixer):
+            if len(now.channels) != len(want.channels) + self._loaded or len(now.mixer) != len(want.mixer):
                 raise DawError(f"Kanal ya da mixer sayısı değişmiş. Kopyayı FL Studio'da aç: {checkpoint}")
             for pattern, channel, notes, written in reversed(self._undo[:]):
                 live = _digest(self._export(pattern, channel))
@@ -505,9 +535,10 @@ class FlMcpDaw:
                      for a, b in zip(now.mixer, want.mixer) if Counter(a.plugins) - Counter(b.plugins)]
             if added:
                 raise DawError("Eklenen efekt komutla kaldırılamıyor, elle kaldır: " + "; ".join(added) + ".")
-            left = [f"{p.index} ({p.name})" for p in now.patterns if p.index in self._created]
+            left = [f"ses kanalı {c.name}" for c in now.channels[len(want.channels):]]
+            left += [f"boş pattern {p.index} ({p.name})" for p in now.patterns if p.index in self._created]
             if left:
-                raise DawError("Kalan her şey geri alındı. Açılan boş pattern komutla silinemiyor, elle sil: "
+                raise DawError("Kalan her şey geri alındı. Eklenenler komutla silinemiyor, elle sil: "
                                + ", ".join(left) + ".")
 
     def _copy_out(self, checkpoint: Path) -> Path:
@@ -581,7 +612,7 @@ class FlMcpDaw:
             if snap.path != expected.path or ops.mismatches(expected, snap, exact=True):
                 raise DawError("Proje değişti ya da başka bir proje açıldı.")
             if snap.dirty:
-                raise DawDirty("Ses ekleme ve diziliş kayıtlı dosyanın kopyasında yapılır, ama projede kaydedilmemiş "
+                raise DawDirty("Diziliş kayıtlı dosyanın kopyasında yapılır, ama projede kaydedilmemiş "
                                "değişiklik var. Son hâli beğendiysen \"beğendim\" yaz ya da Ctrl+S ile kaydet, sonra yeniden iste.")
             if not self.find_sample:
                 raise DawError("Ses kütüphanesi bağlı değil.")
