@@ -220,6 +220,17 @@ def _clamp(v: Any, low: float, high: float, default: float) -> float:
     return min(high, max(low, float(v)))
 
 
+def _count_from_the_end() -> None:
+    """Köprü paketinin menü tuşlarını düzeltir; paket değişirse sessizce eski davranışa dönülmez."""
+    from fl_studio_mcp import fl_windows
+    post = fl_windows._post_keys
+    if not hasattr(post, "auralith"):
+        def steady(user32: Any, hwnd: int, keys: Any) -> None:
+            post(user32, hwnd, browser.from_the_end(list(keys)))
+        steady.auralith = True  # type: ignore[attr-defined]
+        fl_windows._post_keys = steady
+
+
 class FlMcpDaw:
     name = "flmcp"
     pause = 0.6  # iki geri alma arası; FL'yi art arda komutla yorma
@@ -235,6 +246,7 @@ class FlMcpDaw:
             except ImportError as e:
                 raise RuntimeError("FL köprüsü kurulu değil: uv sync --extra fl") from e
             client, piano_roll = BridgeClient(timeout=10), file_bridge.stage_and_run
+            _count_from_the_end()
         self.client, self.piano_roll = client, piano_roll
         self.project_file, self.window_name, self.find = project_file, window_name, find
         self.nearby: Callable[[str], list[Path]] = nearby_projects if find is find_projects else lambda name: []
