@@ -228,7 +228,7 @@ def create_app(s: Services, token: str) -> FastAPI:
 
     @app.get("/v1/artifacts/{aid}/audio", **v1)
     def audio(aid: str):
-        if s.store.artifact(aid)["kind"] not in ("render", "master"):
+        if s.store.artifact(aid)["kind"] not in ("render", "master", "take"):
             raise NotFound("Bu kayıt ses dosyası değil.")
         return FileResponse(s.store.artifact_path(aid), media_type="audio/wav")
 
