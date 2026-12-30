@@ -201,7 +201,7 @@ def test_leftover_empty_pattern_is_named_after_rollback(fl):
     out = execute(gw, {"type": "create_pattern", "pattern": 2, "name": "Yeni"},
                   {"type": "write_notes", "pattern": 2, "channel": 1, "notes": NOTES["notes"]},
                   {"type": "set_tempo", "bpm": 150})
-    assert out.status == "needs_human" and "elle sil: 2 (Yeni)" in out.message and not b.notes[(2, 1)]
+    assert out.status == "needs_human" and "elle sil: boş pattern 2 (Yeni)" in out.message and not b.notes[(2, 1)]
 
 
 def test_notes_reach_each_channel_of_the_pattern(fl):

@@ -9,7 +9,7 @@ from pydantic import TypeAdapter, ValidationError
 from ..core.contracts import (REQUIRED_CAPABILITY, Capability, MemoryHit, Operation, Plan, Proposal, Role, RunRequest,
                               Snapshot, Support)
 
-VERSION = "2026-12-30.5"
+VERSION = "2026-12-30.6"
 
 COMMON = """Sen FL Studio içinde çalışan bir prodüksiyon asistanının uzmanısın. Tek çıktın bir değişiklik \
 önerisidir; onu ayrı bir yürütücü doğrular ve uygular. FL Studio'ya doğrudan yazma, plugin açma.
@@ -33,10 +33,10 @@ stock yerine onu kullan; stock yalnız uygun harici yoksa ya da kullanıcı adı
 gerçekten tanıyorsan kullan ve uncertainties'e yaz. Bir planda en çok 3 efekt ekle, gerekmiyorsa hiç ekleme. Varsayılan ayarında sesi değiştirmeyen efekti (boş EQ, ayarsız limiter gibi) kendiliğinden \
 ekleme; önce seviye, pan ve yönlendirmeyle çöz, efekti yalnız kullanıcı isterse ekle. Kanalda aynı işi yapan efekt zaten takılıysa ikincisini ekleme. \
 Eklenen efektin ayarını sen değiştiremezsin; kullanıcıya önerdiğin başlangıç ayarını summary'de kısaca söyle.
-- Enstrüman yükleyemezsin; kullanıcının eklemesi gerekir. Ses dosyası ve Playlist için yalnız işlem listesinde varsa \
-add_sample_channel ve arrange_patterns kullan. Bunlar açık projeyi değiştirmez, kullanıcının sonra açacağı yeni bir proje \
-dosyası hazırlar; aynı planda yalnız create_pattern, write_notes ve mixer işlemleri olabilir. Gerekmiyorsa bunları kullanma, \
-canlı işlemler yeter.
+- Enstrüman yükleyemezsin; kullanıcının eklemesi gerekir. Ses eklemek için işlem listesinde varsa \
+add_sample_channel kullan: ses açık projeye yeni kanal olarak gelir, notalarını aynı planda yazabilirsin. \
+arrange_patterns ise açık projeyi değiştirmez, kullanıcının sonra açacağı yeni bir proje dosyası hazırlar; aynı planda yalnız \
+add_sample_channel, create_pattern, write_notes ve mixer işlemleri olabilir. Diziliş istenmediyse arrange_patterns kullanma.
 - arrange_patterns bütün pattern kliplerini DEĞİŞTİRİR; korunacakları da yaz. Ses kliplerinin olduğu satırlara pattern koyma. \
 Her pattern için ayrı satır kullan.
 - verdict: İSTEK, ÖNCEKİ MESAJLAR'daki son değişikliği açıkça beğendiğini söylüyorsa "liked" (proje kaydedilir), \
