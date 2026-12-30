@@ -41,3 +41,7 @@ Durum: kabul, 2026-12-30. FL Studio 26.2.3 ile `tests/e2e/test_real_fl.py` geçt
 **Plugin ayarları.** Ayar, pluginin gösterdiği birimle (`-3 dB`, `200 Hz`, `High pass`) yazılır ve geri okunur. Ayar adı plan aşamasında canlı pluginden doğrulanır; henüz takılı olmayan stock efektler için adlar `library/stock_params.py` içindedir. Bilinmeyen bir efektin ayarı, efekt eklendikten sonraki mesajda yapılır.
 
 **Canlı geri alma.** Adaptör, alan alan geri yazılamayan adımların günlüğünü tutar. Kanal ve efektler FL'nin geri alma geçmişiyle kaldırılır: her adımdan sonra proje okunur, hedefe varınca durulur. Geçmiş yetmezse ve başlangıç kayıtlı bir hâlse, o anki dosya yedeklenip başlangıç dosyası yeniden yüklenir. Eklemeden sonra geçmiş değiştiyse kullanıcının düzenlemesi silinmesin diye geri alınmaz. Boş pattern, adı boşaltılınca listeden düşer. Günlük bellektedir; Auralith yeniden açılırsa eski revizyona yedekten, FL yeniden açılarak dönülür. FL, plugin ya da kanal yüklenince kendi geri alma geçmişini sıfırlar.
+
+## Menüler ve fare imleci
+
+FL'nin açılır menüsü gerçek imlecin altındaki satırı seçili sayar. Köprü paketi "seçim yok" varsayıp yukarı saydığı için, fare menünün üstündeyken yanlış betik açılıyordu. Satırlar artık her zaman sabit bir uçtan sayılır: betik menüsünde `END` (`browser.from_the_end`), tarayıcı ve dosya menülerinde `HOME`. Tuşlar arada beklenmeden gönderilir.
