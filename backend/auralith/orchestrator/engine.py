@@ -34,6 +34,8 @@ LISTEN_SECONDS = 30
 PLAYBACK_WAIT = 600
 SELF_CHECKS = 2  # yeni hâl beğenilmezse en çok bu kadar kez düzeltilir
 CHECK_SECONDS = 8
+TAKES = 20  # projede tutulan karşılaştırma kaydı (eski ve yeni ayrı sayılır)
+PEAKS = 32
 SILENT_OPS = {"rename_channel", "rename_mixer_track", "create_pattern", "set_tempo"}  # sesi değerlendirilmeyen işler
 ACTIVE = {S.QUEUED, S.RUNNING, S.AWAITING_APPROVAL}
 
@@ -434,6 +436,22 @@ class Engine:
                 log.info("önceki hâl kaydedilemedi: %s", e)
         self.before[run["id"]] = (spot, old)
 
+    def _keep(self, run: dict, takes: dict, gain: float, sr: int) -> dict:
+        """Dinletilen kayıtlar panelden de dinlenebilsin; yazılamazsa çalışma sürer. {ad: {id, peaks}}"""
+        out, pid = {}, run["project_id"]
+        try:
+            for name, x in takes.items():
+                path = self.store.artifact_folder(pid) / f"{new_id('take')}.wav"
+                write_wav(path, x * gain, sr)
+                loud = abs(x * gain).reshape(len(x), -1).max(axis=1)
+                step = max(1, len(loud) // PEAKS)
+                out[name] = {"id": self.store.add_artifact(pid, None, "take", path)["id"],
+                             "peaks": [round(float(loud[i * step:(i + 1) * step].max(initial=0)), 2) for i in range(PEAKS)]}
+            self.store.drop_takes(pid, TAKES)
+        except (AuralithError, OSError, ValueError) as e:
+            log.info("karşılaştırma kaydı saklanamadı: %s", e)
+        return out
+
     def _check_beat(self, run: dict, plan: Plan, done: str, deadline: float, touched: dict[str, set[int]] | None) -> bool:
         """Yeni hâli eskisiyle birlikte dinletir; uymuyorsa düzelttirir ya da kullanıcıya sorar.
 
@@ -468,7 +486,9 @@ class Engine:
         verdict, _, why = said.partition("\n")
         good, ask = "GEÇER" in verdict, "SOR" in verdict
         fix = not good and not ask and rounds < SELF_CHECKS
-        self.store.emit(rid, "beat.heard", ok=good, comment=_names(why.strip() or verdict), message="Yeni hâlini dinledim, " + (
+        self.store.emit(rid, "beat.heard", ok=good, comment=_names(why.strip() or verdict),
+                        takes=self._keep(run, {"new": new, **({"old": old[0]} if old else {})}, 0.89 / peak, sr),
+                        message="Yeni hâlini dinledim, " + (
             "yerinde." if good else "düzeltiyorum." if fix else "sana soruyorum."))
         if good:
             return False

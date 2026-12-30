@@ -52,6 +52,7 @@ class FakeWindows:
 def widget():
     w = Widget.__new__(Widget)
     w.w, w.panel, w.icon, w.shown, w.front, w.hold = FakeWindows(), PANEL, ICON, True, None, None
+    w.told = False
     w.service = SimpleNamespace(pid=2, poll=lambda: None, terminate=lambda: w.ended.append(2),
                                 wait=lambda _: None)
     w.ended, w.root = [], SimpleNamespace(destroy=lambda: None)
@@ -198,6 +199,9 @@ def test_first_frame_keeps_the_visible_part_at_the_planned_size(widget):
 
 
 def test_hide_button_on_the_page_hides_the_window(widget):
-    widget.w.title = lambda _: "Auralith gizle"
+    widget.w.title, widget.w.page = lambda _: "Auralith gizle", lambda _: None
     widget._frame()
     assert not widget.shown
+    widget.shown = True  # hemen yeniden açıldı, sayfa başlığını henüz düzeltmedi
+    widget._frame()
+    assert widget.shown

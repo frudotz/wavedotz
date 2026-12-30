@@ -46,6 +46,15 @@ def test_old_and_new_are_compared_and_a_weak_change_is_fixed(hearing):
     assert st.types(run).count("approval.requested") <= 1  # düzeltme için yeniden sorulmaz
     first = [r for r in st.s.store.runs(run["project_id"]) if r["id"] == run["id"]][0]
     assert first["base_revision"] == 1  # "geri al" en baştaki hâle döner
+    takes = [e.data["takes"] for e in st.s.store.events(run["id"]) if e.type == "beat.heard"][-1]
+    assert set(takes) == {"old", "new"} and len(takes["new"]["peaks"]) == 32
+    got = st.http.get(f"/v1/artifacts/{takes['old']['id']}/audio")
+    assert got.status_code == 200 and got.content[:4] == b"RIFF"
+    listed = st.http.get("/v1/artifacts", params={"project_id": run["project_id"]}).json()
+    assert "take" not in {a["kind"] for a in listed}  # ses arşivini doldurmaz
+    st.s.store.drop_takes(run["project_id"], 1)
+    assert st.http.get(f"/v1/artifacts/{takes['new']['id']}/audio").status_code == 404
+    assert len(list((st.s.store.home / "artifacts" / run["project_id"]).glob("take*.wav"))) == 1
 
 
 def test_matter_of_taste_is_asked(hearing):
