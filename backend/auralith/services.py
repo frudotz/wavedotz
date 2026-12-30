@@ -145,11 +145,6 @@ class Services:
             raise Invalid("Bilinmeyen plugin işlevi.")
         cfg.save(self.home, new)
         self.config = new
-        if new.ui.producer_name != old.ui.producer_name and new.memory.vault_write:
-            try:
-                starter.set_name(self.vault, new.ui.producer_name.strip())
-            except (AuralithError, OSError, ValueError):
-                log.exception("kimlik notu yazılamadı")
         if hasattr(self.daw, "project_file"):
             with self.gateway.lock:
                 self.daw.project_file = new.daw.project_file
@@ -159,6 +154,11 @@ class Services:
             self.scheduler.stop()
             self._open_vault()
             self._start_memory()
+        if new.memory.vault_write and (new.ui.producer_name, new.vault_path) != (old.ui.producer_name, old.vault_path):
+            try:
+                starter.set_name(self.vault, new.ui.producer_name.strip())
+            except (AuralithError, OSError, ValueError):
+                log.exception("kimlik notu yazılamadı")
 
     def provider_status(self) -> list[dict]:
         """CLI durum komutları yavaştır; 60 saniye saklanır, ilk istek bekletilmez."""

@@ -33,9 +33,16 @@ def fl_pid() -> int:
     return p.value
 
 
-def launch(home: Path) -> None:
+def stamp() -> float:
+    try:
+        return Path(__file__).stat().st_mtime
+    except OSError:  # dosya değiştirilirken
+        return 0
+
+
+def spawn(module: str, home: Path, *args: str) -> None:
     exe = Path(sys.executable).with_name("pythonw.exe")
-    subprocess.Popen([str(exe if exe.is_file() else sys.executable), "-m", "auralith", "--home", str(home), "--icon"],
+    subprocess.Popen([str(exe if exe.is_file() else sys.executable), "-m", module, "--home", str(home), *args],
                      cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -53,18 +60,24 @@ def main() -> int:
     from .core.paths import data_dir
     p = argparse.ArgumentParser(prog="auralith.watcher")
     p.add_argument("--home", type=Path)
-    home = p.parse_args().home or data_dir()
+    p.add_argument("--seen", type=int, default=0, help=argparse.SUPPRESS)
+    a = p.parse_args()
+    home = a.home or data_dir()
     held = lock(home, "watcher.lock")
     if held is None:
         return 0
-    seen = 0
+    seen, code = a.seen, stamp()
     try:
         while True:
             try:
-                seen = step(seen, fl_pid(), lambda: launch(home))
+                seen = step(seen, fl_pid(), lambda: spawn("auralith", home, "--icon"))
             except OSError:
                 pass  # süreç başlatılamadı; sonraki turda yeniden dener
             time.sleep(EVERY)
+            if stamp() != code:  # güncelleme geldi: yeni kodla yeniden başla
+                held.close()
+                spawn("auralith.watcher", home, "--seen", str(seen))
+                return 0
     finally:
         held.close()
 

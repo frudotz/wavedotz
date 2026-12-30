@@ -15,6 +15,13 @@ def normalize(text: str) -> str:
                     .replace("i\u0307", "i").replace("ı", "i").split())
 
 
+def readable(meta: dict) -> bool:
+    """Yapay zekâ bu notu görebilir mi?"""
+    return (normalize(str(meta.get("status", "note"))) not in {"deprecated", "contradicted"}
+            and normalize(str(meta.get("access", ""))) != "denied"
+            and normalize(str(meta.get("ai_access", True))) in {"true", "1"})
+
+
 class Index:
     def __init__(self, db: Database, vault: Vault):
         self.db, self.vault = db, vault
@@ -49,9 +56,7 @@ class Index:
                             remove(path)
                         meta, body = parse(data)
                         status = normalize(str(meta.get("status", "note")))
-                        if (status in {"deprecated", "contradicted"}
-                                or normalize(str(meta.get("access", ""))) == "denied"
-                                or normalize(str(meta.get("ai_access", True))) not in {"true", "1"}):
+                        if not readable(meta):
                             continue
                         scope = meta.get("scope") or {}
                         genres = meta.get("genres", meta.get("genre", scope.get("genres", [])))

@@ -100,6 +100,6 @@ export function renderWelcome(section, { config, onSave, onSkip }) {
     }
   });
   section.replaceChildren(form);
-  section.hidden = false;
+  if (!section.open) section.showModal();
   input.focus();
 }

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from ..core.contracts import MemoryHit
+from .index import readable
 from .vault import Vault, digest, parse
 
 SEEDS = Path(__file__).parents[1] / "seeds"
@@ -17,9 +19,10 @@ GUIDE = """> Bu notu Obsidian'da istediğin gibi doldur; Auralith her istekte ok
 def seed(vault: Vault, state: Path) -> None:
     """Depodaki önerileri kasaya yazar. Kullanıcının değiştirdiği nota dokunmaz, sildiğini geri getirmez."""
     try:
-        wrote: dict[str, str] = json.loads(state.read_text(encoding="utf-8"))
+        vaults: dict[str, dict[str, str]] = json.loads(state.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        wrote = {}
+        vaults = {}
+    wrote = vaults.setdefault(os.path.normcase(vault.root.resolve()), {})  # her kasanın silinen notları kendine
     before = dict(wrote)
     for src in sorted(SEEDS.glob("*.md")):
         meta, body = parse(src.read_bytes())
@@ -30,7 +33,7 @@ def seed(vault: Vault, state: Path) -> None:
             continue
         wrote[src.stem] = vault.write_note(target, meta, body, now).content_hash
     if wrote != before:
-        state.write_text(json.dumps(wrote), encoding="utf-8")
+        state.write_text(json.dumps(vaults), encoding="utf-8")
 
 
 def set_name(vault: Vault, name: str) -> None:
@@ -46,7 +49,7 @@ def identity(vault: Vault) -> MemoryHit | None:
     if not path.is_file():
         return None
     meta, body = parse(path.read_bytes())
-    if str(meta.get("ai_access", True)).casefold() not in ("true", "1") or meta.get("access") == "denied":
+    if not readable(meta):
         return None
     own = " ".join(x.strip() for x in body.splitlines() if x.strip() and not x.lstrip().startswith(">"))
     said = " ".join(x for x in (f"Prodüktörün adı: {meta['name']}." if meta.get("name") else "", own) if x)

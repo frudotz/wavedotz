@@ -6,10 +6,14 @@ $root = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $root '.venv\Scripts\auralith.exe'
 $venv = Join-Path $root '.venv'
 $ours = @(Get-CimInstance Win32_Process -Filter "Name like 'python%' or Name like 'auralith%'" |
-    Where-Object { $_.CommandLine -and $_.CommandLine.Contains($venv) })
+    Where-Object { "$($_.ExecutablePath) $($_.CommandLine)".IndexOf("$venv\", [StringComparison]::OrdinalIgnoreCase) -ge 0 })
 $watchers = @($ours | Where-Object { $_.CommandLine -like '*auralith.watcher*' })
 if ($ours.Count -gt $watchers.Count) { throw "Önce Auralith'i kapat." }
-$watchers | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+foreach ($w in $watchers) {
+    Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue
+    Wait-Process -Id $w.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+    if (Get-Process -Id $w.ProcessId -ErrorAction SilentlyContinue) { throw 'Bekçi kapatılamadı; hiçbir şey silinmedi.' }
+}
 if (Test-Path $exe) { & $exe --bridge remove }
 foreach ($folder in $ShortcutFolder, $StartupFolder) {
     $lnk = Join-Path $folder 'Auralith.lnk'
