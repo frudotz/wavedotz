@@ -1,6 +1,7 @@
 """DAW'a yazan tek yer: kilit, bayat plan reddi, kontrol noktası, geri okuma, geri dönüş."""
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 from collections.abc import Callable
@@ -63,7 +64,7 @@ class Gateway:
         risk, diff, _ = ops.review(snap, proposal, scope, self.capabilities())
         saved = None
         if mode != Mode.READ_ONLY and any(self._hidden(snap, op) for op in proposal.operations):
-            saved = self._saved()
+            saved = json.dumps(self._note_digests(snap, proposal.operations), sort_keys=True)
         return Plan(id=new_id("plan"), run_id=run_id, base_revision=project["active_revision"], risk=risk,
                     proposal=proposal, diff=diff, saved_state=saved, needs_approval=ops.needs_approval(risk, mode))
 
@@ -72,12 +73,33 @@ class Gateway:
         """Projede olabilecek ama snapshot'ın göstermediği notaları ezer mi."""
         return op.type == "write_notes" and any(p.index == op.pattern and p.notes is None for p in snap.patterns)
 
-    def _saved(self) -> str | None:
+    def _note_digests(self, snap: Snapshot, operations: list) -> dict[str, str | None]:
         with self.lock:
+            out: dict[str, str | None] = {}
+            for op in operations:
+                key = f"{getattr(op, 'pattern', None)}:{getattr(op, 'channel', None)}"
+                if key not in out and self._hidden(snap, op):
+                    try:
+                        out[key] = self.daw.note_digest(op.pattern, op.channel)
+                    except DawError as e:
+                        raise Unavailable(f"Hedef notalar okunamadı, işlem yapılmadı. {e}") from e
+            return out
+
+    def save(self, project_id: str) -> str:
+        """Kullanıcı sonucu beğendi: diskteki eski dosyayı yedekler, açık projeyi üzerine kaydeder."""
+        with self.lock:
+            project, _ = self.sync()
+            if project["id"] != project_id:
+                raise Conflict("FL Studio'da başka bir proje açık; kaydedilmedi.")
+            if not self._read().dirty:
+                return "Proje zaten kayıtlı."
             try:
-                return self.daw.saved_state()
+                old = self._checkpoint(project_id, self.store.revision(project["active_revision_id"]))
+                self.daw.save()
+                self._checkpoint(project_id, self.store.revision(project["active_revision_id"]))
             except (DawError, OSError) as e:
-                raise Unavailable(str(e)) from e
+                raise Unavailable(f"Proje kaydedilemedi. {e}") from e
+            return f"Proje kaydedildi. Önceki dosyanın yedeği: {self.store.artifact_path(old['flp_artifact_id'])}"
 
     def _checkpoint(self, pid: str, revision: dict) -> dict:
         """Revizyonun taze dosya kopyası. Eskisi kullanılmaz: snapshot'ta görünmeyen değişiklik olabilir."""
@@ -92,7 +114,7 @@ class Gateway:
         if not path.is_file() or path.stat().st_size == 0:
             raise DawError("Kontrol noktası dosyası oluşmadı.")
         live = self.daw.snapshot()
-        if live.dirty or live.path != want.path or snapshot_hash(live) != revision["snapshot_hash"]:
+        if live.path != want.path or snapshot_hash(live) != revision["snapshot_hash"]:
             shutil.rmtree(folder)
             raise DawError("Kopya alınırken proje değişti ya da başka bir proje açıldı.")
         art = self.store.add_artifact(pid, revision["id"], "checkpoint", path)
@@ -125,20 +147,14 @@ class Gateway:
                 raise Conflict("Bu plan daha önce çalıştırıldı.")
             if cancelled():
                 return Outcome("cancelled", message="Hiçbir işlem uygulanmadı.")
-            hidden = [op for op in plan.proposal.operations if self._hidden(state, op)]
-            if hidden and plan.saved_state != self._saved():
-                raise StaleRevision("Proje dosyası bu plandan sonra değişti; plan uygulanmadı.")
             try:
                 base = self._checkpoint(project_id, base)
             except (AuralithError, DawError, OSError) as e:
                 raise Unavailable(f"Kontrol noktası alınamadı, işlem yapılmadı. {e}") from e
             emit("checkpoint.created", revision=base["number"], message="Kontrol noktası alındı.")
-            notes: dict[str, str] = {}
-            try:
-                for op in hidden:
-                    notes[f"{op.pattern}:{op.channel}"] = self.daw.note_digest(op.pattern, op.channel)
-            except DawError as e:
-                raise Unavailable(f"Hedef notalar okunamadı, işlem yapılmadı. {e}") from e
+            notes = self._note_digests(state, plan.proposal.operations)
+            if notes and plan.saved_state != json.dumps(notes, sort_keys=True):
+                raise StaleRevision("Hedef notalar bu plandan sonra değişti; plan uygulanmadı.")
 
             done = 0
             for n, op in enumerate(plan.proposal.operations):

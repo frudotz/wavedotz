@@ -40,14 +40,11 @@ class DawAdapter(Protocol):
 
         `expected` verilirse canlı durum hâlâ o değilse (kullanıcı araya girdiyse) hiçbir şey yazmaz."""
 
-    def saved_state(self) -> str | None:
-        """Kaydedilmiş proje dosyasının izi; kaydedilmemiş değişiklik varsa DawError.
-
-        Snapshot notaları içeriyorsa gerekmez: None."""
+    def save(self) -> None:
+        """Açık projeyi kendi dosyasına kaydeder. Yalnız Gateway.save, eski dosyayı yedekledikten sonra çağırır."""
 
     def note_digest(self, pattern: int, channel: int) -> str | None:
-        """Snapshot'ın göstermediği notaların özeti. FL'de okumak bile projeyi 'kaydedilmemiş' yapar;
-        yalnız kontrol noktasından sonra çağrılır."""
+        """Snapshot'ın göstermediği notaların özeti. Snapshot notaları içeriyorsa gerekmez: None."""
 
     def render(self, target: Path, timeout: float) -> Path:
         """Tam mix WAV yazar."""
