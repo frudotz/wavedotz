@@ -6,7 +6,7 @@ from fl_studio_mcp import flp_parser, flp_writer
 
 from auralith.core.contracts import Proposal, Scope
 from auralith.daw import browser, ops
-from auralith.daw.base import DawError
+from auralith.daw.base import DawBusy, DawError
 
 
 class FakeFL:
@@ -128,3 +128,18 @@ def test_script_menu_is_counted_from_the_end_whatever_the_mouse_points_at():
     screen = type("U", (), {"PostMessageW": lambda self, h, m, vk, x: m == fl_windows.WM_KEYDOWN and sent.append(vk)})()
     fl_windows._post_keys(screen, 1, [up, up, enter])
     assert sent == [end, up, enter]
+
+
+def test_our_own_script_menu_is_waited_out_but_the_users_is_reported(tmp_path):
+    fl, waits = FakeFL(), []
+    fl.menu = ["betik"]
+
+    def wait(seconds):
+        waits.append(seconds)
+        if sum(waits) >= 0.8:
+            fl.menu = []
+    browser.ChannelLoader(fl.call, tmp_path, fl, wait).ready()
+    fl.menu = ["kullanıcının"]
+    with pytest.raises(DawBusy, match="menü"):
+        loader(fl, tmp_path).ready()
+    assert not fl.keys

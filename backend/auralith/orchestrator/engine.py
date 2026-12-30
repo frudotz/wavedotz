@@ -545,7 +545,7 @@ class Engine:
         if out is None:
             return self._finish(rid, S.CANCELLED if cancel.is_set() else S.FAILED,
                                 "Durduruldu; projede değişiklik yapılmadı." if cancel.is_set() else
-                                "FL Studio uzun süre meşgul kaldı; projede değişiklik yapılmadı. Şarkıyı durdurup isteğini yeniden yaz.")
+                                "FL Studio uzun süre meşgul kaldı; projede değişiklik yapılmadı. Çalan şarkı ya da açık menü varsa kapatıp isteğini yeniden yaz.")
         if out.status == "cancelled" and not cancel.is_set():
             raise BudgetExceeded(f"Süre sınırı doldu. {out.message}")
         if out.status != "applied":
