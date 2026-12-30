@@ -139,7 +139,16 @@ class Store:
 
     def artifacts(self, pid: str) -> list[dict]:
         return [self.artifact(r["id"]) for r in self.db.all(
-            "SELECT id FROM artifacts WHERE project_id=? ORDER BY created_at DESC LIMIT 200", (pid,))]
+            "SELECT id FROM artifacts WHERE project_id=? AND kind!='take' ORDER BY created_at DESC LIMIT 200", (pid,))]
+
+    def drop_takes(self, pid: str, keep: int) -> None:
+        """Eski karşılaştırma kayıtlarını siler; en yeni `keep` tanesi kalır."""
+        old = self.db.all("SELECT id, relative_path FROM artifacts WHERE project_id=? AND kind='take' "
+                          "ORDER BY rowid DESC LIMIT -1 OFFSET ?", (pid, keep))
+        for r in old:
+            (self.home / r["relative_path"]).unlink(missing_ok=True)
+        with self.db.tx() as c:
+            c.executemany("DELETE FROM artifacts WHERE id=?", [(r["id"],) for r in old])
 
     def artifact_path(self, aid: str) -> Path:
         r = self.db.one("SELECT relative_path, sha256 FROM artifacts WHERE id=?", (aid,))

@@ -14,6 +14,8 @@ import {
   applyRunEvent,
   createRunState,
   mountOrUpdateRun,
+  runSteps,
+  stageOf,
 } from "./run-view.js";
 import {
   createMemoryController,
@@ -25,7 +27,7 @@ import {
 import { setupFrame } from "./frame.js";
 import { streamRunEvents } from "./sse.js";
 import { applyTheme, assistantTitle, renderWelcome, restoreTheme } from "./theme.js";
-import { createWave } from "./wave.js";
+import { createStage, mountSend } from "./crystal.js";
 
 restoreTheme();
 
@@ -62,7 +64,8 @@ const runItems = new Map(); // runId -> runItemState
 const runOrder = []; // chronological runIds (oldest -> newest)
 const runNodes = new Map(); // runId -> DOM node
 let streamController = null;
-const wave = createWave($("wave"));
+const stage = createStage($("crystal"), () => showSteps());
+mountSend($("sendBtn"));
 const tempo = { key: "", bpm: null };
 
 // Single shared audio preview player for recommended kit samples
@@ -119,7 +122,7 @@ async function handlePlaySample(item, sample) {
   renderLog();
 
   try {
-    const blob = await api.librarySampleAudioBlob(sample.id, ac.signal);
+    const blob = await (sample.take ? api.artifactAudioBlob : api.librarySampleAudioBlob)(sample.id, ac.signal);
     if (ac.signal.aborted) return;
     const url = URL.createObjectURL(blob);
     sampleAudio.blobUrl = url;
@@ -292,20 +295,15 @@ function updateProtocolBanner() {
 }
 
 function updateHeader() {
-  const dot = $("bridgeDot");
-  const bridgeLabel = $("bridgeLabel");
   const connected = Boolean(state.bridge?.connected);
   const bridgeName = state.bridge?.name || "";
 
-  dot.className = `dot ${connected ? "dot-done" : "dot-failed"}`;
   const statusText = connected
     ? bridgeName
       ? `Köprü bağlı (${bridgeName})`
       : "Köprü bağlı"
     : "Köprü bağlı değil";
-  bridgeLabel.textContent = !connected ? "FL Studio bağlı değil"
-    : tempo.bpm && state.project ? `${tempo.bpm} BPM` : "FL Studio bağlı";
-  $("bridgeStatus").title = statusText;
+  if ($("bridgeStatus").textContent !== statusText) $("bridgeStatus").textContent = statusText;
 
   $("assistantName").textContent = assistantTitle(state.config?.ui?.producer_name);
   const titleEl = $("projectTitle");
@@ -326,18 +324,29 @@ function updateHeader() {
   }
 
   $("syncBtn").disabled = state.syncBusy || Boolean(state.protocolMismatch);
-  updateWave();
+  updateStage();
   refreshTempo();
 }
 
-function updateWave() {
-  const status = state.activeRunId ? runItems.get(state.activeRunId)?.run.status : "";
+const providerLabel = (id) => state.providers.find((p) => p.id === id)?.label || id;
+
+const lastRun = () => runItems.get(state.activeRunId || runOrder[runOrder.length - 1]);
+
+function updateStage() {
   const connected = state.bridge?.connected && !state.offline;
-  wave.set(
-    status === "awaiting_approval" ? "wait"
-      : status && !TERMINAL_STATUSES.has(status) ? "work"
-        : connected ? "idle" : "off",
-  );
+  const bpm = state.project ? tempo.bpm : null;
+  const note = bpm ? `${bpm} BPM` : "";
+  if (!connected) return stage({ mode: "off", label: state.booting ? "Bağlanıyor" : "FL bağlı değil", note: "", steps: [], bpm });
+  const item = lastRun();
+  stage({ ...stageOf(item), note, bpm, steps: item ? runSteps(item, providerLabel) : [] });
+}
+
+function showSteps() {
+  const details = runNodes.get(lastRun()?.run.id)?.querySelector(".run-details");
+  if (!details) return;
+  sheetManager.close({ restoreFocus: false });
+  details.open = true;
+  details.scrollIntoView({ block: "nearest" });
 }
 
 async function refreshTempo() {
@@ -456,7 +465,7 @@ function updateComposerState() {
   sendBtn.setAttribute("aria-label", label);
 
   $("promptInput").disabled = blocked;
-  updateWave();
+  updateStage();
   updateModeControl();
   updateProviderControl();
 }
@@ -508,6 +517,7 @@ function renderLog({ forceScroll = false } = {}) {
     return;
   }
 
+  updateStage();
   const emptyEl = log.querySelector(".empty, .state-box");
   if (emptyEl) emptyEl.remove();
 
@@ -526,11 +536,6 @@ function renderLog({ forceScroll = false } = {}) {
     onOpenMemory: () => sheetManager.open("memory", $("memoryBtn")),
     onPlaySample: handlePlaySample,
     onOpenKit: handleOpenKit,
-  };
-
-  const providerLabel = (id) => {
-    const found = state.providers.find((p) => p.id === id);
-    return found?.label || id;
   };
 
   for (const id of runOrder) {
