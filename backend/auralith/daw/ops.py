@@ -1,7 +1,6 @@
 """İşlemlerin DAW'dan bağımsız anlamı: beklenen sonuç, kapsam, risk ve fark."""
 from __future__ import annotations
 
-from collections import Counter
 from typing import Any
 
 from ..core.contracts import (REQUIRED_CAPABILITY, Capability, Mode, Operation, PatternState, Proposal, Risk, Scope,
@@ -70,13 +69,15 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
     return s, {"op": op.type, "target": target, "before": before, "after": after}
 
 
-def settle(state: Snapshot, op: Operation, expected: Snapshot, actual: Snapshot) -> Snapshot:
-    """FL, efekti kendi adıyla ve ilk boş yuvada gösterir. Eskiler duruyor ve tam bir efekt eklendiyse okunan geçerlidir."""
+def settle(state: Snapshot, op: Operation, expected: Snapshot, actual: Snapshot, loaded: str | None) -> Snapshot:
+    """FL, efekti kendi adıyla ve ilk boş yuvada gösterir. Eskiler sırasıyla duruyor ve araya yalnız
+    FL'nin yüklediğini bildirdiği efekt girdiyse okunan geçerlidir."""
     if op.type == "load_effect":
         row = lambda s: next((m for m in s.mixer if m.index == op.track), None)
         old, want, got = row(state), row(expected), row(actual)
-        if got and len(got.plugins) == len(old.plugins) + 1 and not Counter(old.plugins) - Counter(got.plugins):
-            want.plugins = list(got.plugins)
+        new = got.plugins if got else []
+        if any(n == (loaded or op.plugin) and new[:i] + new[i + 1:] == old.plugins for i, n in enumerate(new)):
+            want.plugins = list(new)
     return expected
 
 
@@ -98,7 +99,8 @@ def mismatches(expected: Any, actual: Any, path: str = "", exact: bool = False) 
     if isinstance(expected, float) and isinstance(actual, int | float):
         # -60 dB altı FL'de sessizdir
         near = 6e-4 if exact else TOLERANCE.get(key, 1e-6)
-        same = abs(expected - actual) <= near or (key == "volume_db" and max(expected, actual) <= -60)
+        same = abs(expected - actual) <= near or (
+            not exact and key == "volume_db" and max(expected, actual) <= -60)
     else:
         same = expected == actual
     return [] if same else [f"{path}: beklenen {expected}, okunan {actual}"]

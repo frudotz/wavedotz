@@ -106,7 +106,8 @@ def classify(name: str, kind: str, category: str = "") -> tuple[str, str]:
 
 def _nfo(path: Path) -> dict[str, str]:
     try:
-        raw = path.read_bytes()[:20_000]
+        with open(path, "rb") as f:
+            raw = f.read(20_000)
     except OSError:
         return {}
     text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace")

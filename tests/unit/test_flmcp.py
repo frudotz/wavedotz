@@ -27,7 +27,7 @@ class Bridge:
     def is_connected(self):
         return self.up and not self.asleep
 
-    def call(self, action, **p):
+    def call(self, action, /, **p):
         if not self.up:
             raise RuntimeError(f"{action}: bridge unavailable")
         area, name = action.split(".")
@@ -50,6 +50,7 @@ class Bridge:
         elif action == "mixer.loadEffect":
             slots = self.mx[p["track"]]["slots"]
             slots.append({"slot": len(slots), "name": self.shown_as})
+            return {"ok": True, "loaded": [slots[-1]]}
         else:
             row = (self.ch[p["index"]] if area == "channels" else self.mx[p["track"]])
             key, arg = {"setVolume": ("volume", "volume"), "setVolumeDb": ("volume_db", "db"), "setPan": ("pan", "pan"),
@@ -114,12 +115,12 @@ def test_unsaved_or_unknown_project_blocks_writing(fl):
         execute(gw, {"type": "set_tempo", "bpm": 150})
     b.dirty = False
     gw.daw.window_name = lambda: "baska.flp"
-    with pytest.raises(Unavailable, match="dosyası bulunamadı"):
+    with pytest.raises(Unavailable, match="dosyası belirlenemedi"):
         execute(gw, {"type": "set_tempo", "bpm": 150})
     assert b.tempo == 140
 
 
-def test_wrong_notes_roll_back_with_earlier_operations(fl):
+def test_unexpected_notes_after_write_need_human(fl):
     b, gw, _ = fl
     before = [dict(n) for n in b.notes[(1, 0)]]
     real = gw.daw.piano_roll
@@ -129,8 +130,8 @@ def test_wrong_notes_roll_back_with_earlier_operations(fl):
         return real(actions, **k)
     gw.daw.piano_roll = lie_once
     out = execute(gw, {"type": "set_tempo", "bpm": 150}, NOTES)
-    assert out.status == "restored", out
-    assert b.tempo == 140 and b.notes[(1, 0)] == before  # pan, renk, slide… dahil
+    # fark kullanıcının notası da olabilir: kendiliğinden silinmez
+    assert out.status == "needs_human" and b.notes[(1, 0)] != before, out
 
 
 def test_ambiguous_project_name_is_never_guessed(fl):
@@ -138,6 +139,9 @@ def test_ambiguous_project_name_is_never_guessed(fl):
     gw.daw.project_file = None
     gw.daw.find = lambda name: [flp, flp.parent / "x" / "sarki.flp"]
     assert gw.daw.snapshot().path is None
+    gw.daw.project_file = flp  # ayar da hangisinin açık olduğunu kanıtlamaz
+    assert gw.daw.snapshot().path is None
+    gw.daw.project_file = None
     gw.daw.find = lambda name: [flp]
     assert gw.daw.snapshot().path == str(flp)
 
@@ -156,7 +160,7 @@ def test_project_switch_mid_run_needs_human(fl):
     b, gw, flp = fl
     other = flp.with_name("baska.flp")
     other.write_bytes(b"FLhd-x")
-    gw.daw.find = lambda name: [other]
+    gw.daw.find = lambda name: [other] if name == other.name else []
     real = gw.daw.client.call
 
     def switch(action, **p):
@@ -304,9 +308,9 @@ def after(b, action, then):
     """Köprü çağrısından hemen sonra bir kez çalışır."""
     real, left = b.call, [1]
 
-    def call(name, **p):
-        out = real(name, **p)
-        if name == action and left:
+    def call(called, /, **p):
+        out = real(called, **p)
+        if called == action and left:
             left.pop()
             then()
         return out
@@ -408,7 +412,7 @@ def fx(fl, tmp_path):
     preset = tmp_path / "Pro-Q 3.fst"
     preset.write_bytes(b"x")
     fl[1].daw.fl_dir = tmp_path
-    fl[1].daw.find_effect = lambda name: preset if name == "Pro-Q 3" else None
+    fl[1].daw.find_effect = lambda name, record: preset if name == "Pro-Q 3" else None
     return fl
 
 
@@ -429,3 +433,62 @@ def test_failure_after_effect_tells_the_user_what_to_remove(fx):
 def test_effect_missing_from_fl_database_changes_nothing(fx):
     b, gw, _ = fx
     assert planned(gw, {**EFFECT, "plugin": "Yok"})().status == "restored" and not b.mx[1]["slots"]
+
+
+# --- üçüncü inceleme (2026-12-30) ---
+def test_verified_notes_are_restored_with_all_properties(fl):
+    b, gw, _ = fl
+    before, real = [dict(n) for n in b.notes[(1, 0)]], b.call
+    b.call = lambda action, **p: {"ok": False, "error": "x"} if action == "transport.setTempo" else real(action, **p)
+    assert planned(gw, NOTES, TEMPO)().status == "restored" and b.notes[(1, 0)] == before
+
+
+def test_note_edited_right_after_import_is_kept(fl):
+    b, gw, _ = fl
+    go, real = planned(gw, NOTES), gw.daw.piano_roll
+
+    def roll(actions, **k):
+        out = real(actions, **k)
+        if any(a["action"] == "import_notes" for a in actions):
+            b.notes[(1, 0)][0]["midi"] = 77
+        return out
+    gw.daw.piano_roll = roll
+    assert go().status == "needs_human" and b.notes[(1, 0)][0]["midi"] == 77
+
+
+def test_user_notes_in_a_new_pattern_are_not_overwritten(fl):
+    b, gw, _ = fl
+    go = planned(gw, {"type": "create_pattern", "pattern": 2, "name": "Yeni"}, {**NOTES, "pattern": 2})
+    after(b, "patterns.rename", lambda: b.notes.__setitem__((2, 0), [{**b.notes[(1, 0)][0], "midi": 77}]))
+    assert go().status == "needs_human" and b.notes[(2, 0)][0]["midi"] == 77
+
+
+def test_project_dirtied_during_the_last_read_blocks_writing(fl):
+    b, gw, _ = fl
+    go, real = planned(gw, TEMPO), gw.daw.checkpoint
+
+    def checkpoint(target, expected):
+        out = real(target, expected)
+        after(b, "project.metadata", lambda: setattr(b, "dirty", True))
+        return out
+    gw.daw.checkpoint = checkpoint
+    with pytest.raises(Unavailable):
+        go()
+    assert b.tempo == 140
+
+
+def test_silent_level_change_by_user_is_seen(fl):
+    b, gw, _ = fl
+    b.mx[2]["volume_db"] = -63.0
+    go = planned(gw, TEMPO)
+    after(b, "transport.setTempo", lambda: b.mx[2].update(volume_db=-70.0))
+    assert go().status == "needs_human" and b.mx[2]["volume_db"] == -70
+
+
+def test_effect_slots_changed_by_user_stop_the_plan(fx):
+    b, gw, _ = fx
+    b.mx[1]["slots"] = [{"slot": 0, "name": "EQ"}, {"slot": 1, "name": "Gate"}]
+    go = planned(gw, EFFECT, TEMPO)
+    after(b, "mixer.loadEffect", lambda: b.mx[1].update(slots=[{"slot": i, "name": n} for i, n in
+                                                              enumerate(("Gate", "EQ", b.shown_as))]))
+    assert go().status == "needs_human" and b.tempo == 140

@@ -20,6 +20,8 @@ from . import prompts, routing
 
 log = logging.getLogger("auralith")
 S = RunStatus
+OUTCOME = {S.FAILED: "başarısız oldu", S.CANCELLED: "kullanıcı durdurdu ya da reddetti",
+           S.AWAITING_HUMAN: "yarım kaldı, kullanıcı bakacak"}
 ACTIVE = {S.QUEUED, S.RUNNING, S.AWAITING_APPROVAL}
 
 
@@ -175,7 +177,8 @@ class Engine:
     def _history(self, run: dict) -> list[dict]:
         rows = [r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]][:4]
         return [{"istek": r["prompt"][:500], "öneri": r["plan"]["proposal"]["summary"][:400] if r["plan"] else "",
-                 "sonuç": (r["summary"] or r["error"])[:400]} for r in reversed(rows)]
+                 # hata metinleri yerel dosya yolu içerebilir; modele yalnız sonuç türü gider
+                 "sonuç": r["summary"][:400] if r["status"] == S.DONE else OUTCOME.get(r["status"], "")} for r in reversed(rows)]
 
     def _think(self, run: dict, feedback: str = "", metrics: dict | None = None,
                deadline: float | None = None) -> None:
@@ -203,7 +206,7 @@ class Engine:
             try:
                 proposal = prompts.parse(text)
                 if self.library:
-                    self.library.check(proposal)
+                    self.library.check(proposal, library)
                 plan = self.gateway.plan(rid, project, proposal, req.scope, req.mode)
             except (ValueError, Invalid, Forbidden) as e:
                 feedback = str(e)

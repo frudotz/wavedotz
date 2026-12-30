@@ -205,6 +205,7 @@ class LoadEffect(Strict):
     type: Literal["load_effect"] = "load_effect"
     track: int = Field(ge=0)
     plugin: str = Field(min_length=1, max_length=200, description="Kurulu efekt listesindeki tam ad")
+    preset: str = Field(default="", max_length=600)  # sunucu doldurur: onaylanan kaydın yolu ve özeti
 
 
 Operation = Annotated[

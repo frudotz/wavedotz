@@ -198,3 +198,49 @@ def test_relative_home_becomes_absolute(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AURALITH_HOME", "veri")
     assert data_dir() == tmp_path / "veri"
+
+
+# --- üçüncü inceleme (2026-12-30) ---
+def test_content_staged_during_update_is_kept(repos, monkeypatch):
+    up, me = repos
+    real = update.Repo._merge
+
+    def merge(self, *a):
+        (me / "a.txt").write_text(BASE + "sonradan", encoding="utf-8")
+        git(me, "add", "a.txt")
+        (me / "a.txt").write_text(BASE, encoding="utf-8")
+        return real(self, *a)
+    monkeypatch.setattr(update.Repo, "_merge", merge)
+    with pytest.raises(update.UpdateError, match="staged"):
+        install(up, me)
+    assert "sonradan" in git(me, "show", ":a.txt")
+
+
+@pytest.mark.parametrize("case", ["lock", "commit"])
+def test_failed_switch_keeps_head_and_files_together(repos, monkeypatch, case):
+    up, me = repos
+    old, real, seen = git(me, "rev-parse", "HEAD"), update.Repo.run, []
+
+    def run(self, *args, **k):
+        if args[:2] == ("update-ref", "-m") and case == "lock":
+            (me / ".git/HEAD.lock").write_text("")
+            raise update.GitTimeout("yanıt yok")
+        if args[:2] == ("update-ref", "-m"):
+            seen.append(git(me, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "kullanıcı"))
+            git(me, "update-ref", "HEAD", seen[0])
+        return real(self, *args, **k)
+    monkeypatch.setattr(update.Repo, "run", run)
+    with pytest.raises(update.UpdateError):
+        install(up, me)
+    assert git(me, "rev-parse", "HEAD") == (seen[0] if seen else old)
+    assert (me / "a.txt").read_text(encoding="utf-8") == BASE and git(me, "status", "--porcelain") == ""
+
+
+def test_second_launch_does_not_start_a_second_install(tmp_path, monkeypatch):
+    from auralith import __main__ as cli
+    spawned = []
+    (tmp_path / "config.yaml").write_text("updates: {auto_install: true}")
+    update.write_state(tmp_path, latest="v9.0.0")
+    monkeypatch.setattr(update, "unsupported", lambda: "")
+    monkeypatch.setattr(update, "spawn", lambda *a: spawned.append(a))
+    assert cli.auto_update(tmp_path, []) and cli.auto_update(tmp_path, []) and len(spawned) == 1

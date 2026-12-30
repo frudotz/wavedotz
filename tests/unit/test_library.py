@@ -81,7 +81,8 @@ def test_samples_reach_the_model_without_full_paths(lib):
 def test_unknown_picks_are_rejected_and_kit_is_copied(lib):
     kick = next(s for s in lib.search("trap kick"))
     good = Proposal.model_validate({"summary": "kit", "samples": [{"id": kick["id"], "use": "Kick/..\\x", "name": "sahte"}]})
-    lib.check(good)
+    offered = lib.prompt("trap", Role.PRODUCER, "a")
+    lib.check(good, offered)
     assert good.samples[0].name == "Trap Kick.wav"
     kit = lib.make_kit("Kit 1", good)
     assert kit["files"] == ["01 Kickx - Trap Kick.wav"] and lib.make_kit("Kit 1", good) == kit
@@ -89,7 +90,9 @@ def test_unknown_picks_are_rejected_and_kit_is_copied(lib):
     for bad in ({"samples": [{"id": "yok", "use": "Kick"}]},
                 {"operations": [{"type": "load_effect", "track": 1, "plugin": "Olmayan"}]}):
         with pytest.raises(Invalid):
-            lib.check(Proposal.model_validate({"summary": "s", **bad}))
+            lib.check(Proposal.model_validate({"summary": "s", **bad}), offered)
+    with pytest.raises(Invalid):
+        lib.check(good, {})  # bu çağrıda sunulmayan ses
 
 
 def test_files_are_served_only_from_the_current_root(lib, tmp_path):
@@ -119,3 +122,32 @@ def test_kit_failure_is_reported(lib, monkeypatch):
     (lib.root() / "Kick/Trap Kick.wav").unlink()
     with pytest.raises((NotFound, Unavailable)):
         lib.make_kit("Kit 2", Proposal.model_validate({"summary": "s", "samples": [{"id": kick["id"], "use": "Kick"}]}))
+
+
+def test_approved_plugin_record_is_pinned(lib):
+    p = Proposal.model_validate({"summary": "s", "operations": [{"type": "load_effect", "track": 1, "plugin": "valhallaroom"}]})
+    lib.check(p, lib.prompt("x", Role.MIX, "a"))
+    [op] = p.operations
+    f = lib.effect_preset(op.plugin, op.preset)
+    assert f and f.parent.name == "VST3" and lib.effect_preset(op.plugin, "") is None
+    f.write_bytes(b"baska")
+    assert lib.effect_preset(op.plugin, op.preset) is None
+    assert lib.effect_preset("x", "../../sesler/not.txt|0") is None
+
+
+def test_same_name_in_another_folder_is_another_sample(tmp_path):
+    ids = set()
+    for d in ("a", "b"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "Kick.wav").write_bytes(b"x")
+        ids |= set(samples.scan(tmp_path / d)[0])
+    assert len(ids) == 2
+
+
+def test_existing_folder_next_to_kit_is_untouched(lib):
+    mine = lib.kits / "Kit 1.tmp"
+    mine.mkdir(parents=True)
+    (mine / "benim.wav").write_bytes(b"x")
+    s = lib.search("trap kick")[0]
+    lib.make_kit("Kit 1", Proposal.model_validate({"summary": "s", "samples": [{"id": s["id"], "use": "Kick"}]}))
+    assert (mine / "benim.wav").is_file()

@@ -44,20 +44,27 @@ def gw(tmp_path):
     flp = os.environ.get("AURALITH_TEST_FLP")  # FL yeni kaydedilen projeyi listesine kapanınca yazar
     daw = FlMcpDaw(Path(flp) if flp else None)
     daw.held = held
-    if not daw.connected():
-        pytest.fail("FL Studio köprüsüne bağlanılamadı")
-    snap = daw.snapshot()
-    if not snap.path or not snap.title.casefold().startswith("auralith-test"):
-        pytest.fail(f"Açık proje deneme projesi değil: {snap.title!r}")
-    save(daw)
-    store = Store(Database(tmp_path / "a.db"), tmp_path)
-    yield Gateway(store, daw)
-    store.db.close()
-    daw.close()
+    store = None
+    try:
+        if not daw.connected():
+            pytest.fail("FL Studio köprüsüne bağlanılamadı")
+        snap = daw.snapshot()
+        if not snap.path or not snap.title.casefold().startswith("auralith-test"):
+            pytest.fail(f"Açık proje deneme projesi değil: {snap.title!r}")
+        save(daw)
+        store = Store(Database(tmp_path / "a.db"), tmp_path)
+        gateway = Gateway(store, daw)
+        gateway.test_path = snap.path
+        yield gateway
+    finally:
+        if store:
+            store.db.close()
+        daw.close()
 
 
 def execute(gw, operations):
     project, _ = gw.sync()
+    assert gw.store.snapshot(project["active_revision_id"]).path == gw.test_path, "başka bir proje açıldı"
     run = gw.store.add_run(project["id"], project["active_revision"], RunRequest(prompt="x"), Budget())
     plan = gw.plan(run["id"], project, Proposal.model_validate({"summary": "deneme", "operations": operations}),
                    Scope(), Mode.COLLABORATIVE)
@@ -95,7 +102,8 @@ def test_load_effect_is_read_back(gw):
     if any(m.plugins for m in before.mixer):
         pytest.skip("Deneme projesinde zaten efekt var; yenisi açılmadı")
     track = min((m for m in before.mixer if m.index), key=lambda m: len(m.plugins))
-    out = execute(gw, [{"type": "load_effect", "track": track.index, "plugin": "Fruity Limiter"}])
+    record = library._record(library.effect("Fruity Limiter").preset)
+    out = execute(gw, [{"type": "load_effect", "track": track.index, "plugin": "Fruity Limiter", "preset": record}])
     assert out.status == "applied", out
     after = next(m for m in gw.daw.snapshot().mixer if m.index == track.index)
     print("FL'deki ad:", after.plugins)
