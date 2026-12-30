@@ -1,6 +1,9 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# Auralith
 
-# auralith
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo.svg" width="360" alt="Auralith logosu: içinden ses dalgası geçen mor kristal">
+</picture>
 
 FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini yazarsın, model bir değişiklik planı önerir, Auralith planı denetler, onayını alır, uygular ve sonucu FL Studio'dan geri okuyarak doğrular.
 

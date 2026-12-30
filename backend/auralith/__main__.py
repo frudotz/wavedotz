@@ -52,14 +52,21 @@ def bind(port: int) -> socket.socket:
     return s
 
 
-def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
+def show(home: Path, link: dict, browser: bool) -> None:
+    """Küçük pencere ve ikon; kullanılamıyorsa ya da istenmişse normal tarayıcı sekmesi."""
+    from . import widget
+    if browser or not widget.spawn(home):
+        webbrowser.open(url(link))
+
+
+def serve(home: Path, port: int, open_panel: bool, idle_exit: bool, browser: bool = False) -> int:
     held = lock(home)
     if held is None:
         for _ in range(20):
             link = alive(home)
             if link:
                 if open_panel:
-                    webbrowser.open(url(link))
+                    show(home, link, browser)
                 return 0
             time.sleep(0.5)
         print("Servis bu veri klasöründe zaten açık ama yanıt vermiyor.", file=sys.stderr)
@@ -91,7 +98,7 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
         while not server.started:
             time.sleep(0.1)
         if open_panel:
-            webbrowser.open(url(link))
+            show(home, link, browser)
         while not server.should_exit:
             time.sleep(1)
             if services.stopping.is_set():
@@ -100,7 +107,8 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
                 server.should_exit = True
         app.state.closing.set()  # açık olay akışları kapansın
     threading.Thread(target=watch, daemon=True).start()
-    services.restart_args = ["--port", str(port), *([] if idle_exit else ["--keep-alive"])]
+    services.restart_args = ["--port", str(port), *([] if idle_exit else ["--keep-alive"]),
+                             *(["--browser"] if browser else [])]
     services.watch_updates()
     print(f"Auralith {__version__} çalışıyor: {url(link)}", flush=True)
     try:
@@ -126,6 +134,11 @@ def auto_update(home: Path, restart: list[str]) -> bool:
     held = lock(home)
     if held is None:  # zaten açık
         return False
+    started = update.read_state(home).get("installing") or 0
+    if 0 <= time.time() - started < 300:  # ikinci açılış yeni bir kurulum başlatmasın
+        held.close()
+        return True
+    update.write_state(home, installing=time.time())
     held.close()
     if (home / "auralith.db").is_file():
         from .storage import maintenance
@@ -190,7 +203,8 @@ def main() -> int:
     p = argparse.ArgumentParser(prog="auralith", description="FL Studio için yerel prodüksiyon asistanı")
     p.add_argument("--home", type=Path, help="veri klasörü (varsayılan: %%LOCALAPPDATA%%\\Auralith)")
     p.add_argument("--port", type=int, default=PORT)
-    p.add_argument("--no-open", action="store_true", help="paneli tarayıcıda açma")
+    p.add_argument("--no-open", action="store_true", help="paneli açma")
+    p.add_argument("--browser", action="store_true", help="küçük pencere yerine tarayıcı sekmesi")
     p.add_argument("--keep-alive", action="store_true", help="boştayken kapanma")
     p.add_argument("--restore", type=Path, metavar="YEDEK.zip", help="yedeği geri yükle ve çık")
     p.add_argument("--bridge", choices=("install", "remove", "check"), help="FL Studio köprü betikleri")
@@ -204,10 +218,11 @@ def main() -> int:
         return restore(data_dir(), a.restore)
     home = data_dir()
     if auto_update(home, ["--port", str(a.port), *(["--no-open"] if a.no_open else []),
-                          *(["--keep-alive"] if a.keep_alive else [])]):
+                          *(["--keep-alive"] if a.keep_alive else []),
+                          *(["--browser"] if a.browser else [])]):
         print("Yeni sürüm kuruluyor; Auralith birazdan kendiliğinden açılacak.")
         return 0
-    return serve(data_dir(), a.port, not a.no_open, not a.keep_alive)
+    return serve(data_dir(), a.port, not a.no_open, not a.keep_alive, a.browser)
 
 
 if __name__ == "__main__":
