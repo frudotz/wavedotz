@@ -28,6 +28,18 @@ def _pages(raw: bytes) -> bytes:
     return raw[start:end]
 
 
+def _one_stream(ogg: bytes) -> bytes:
+    """Yalnız ilk akış: araya ikinci bir akış karıştırılmış dosyayı dinleyici "bozuk" sayar. Girdi tam sayfalardır."""
+    out, at = b"", 0
+    while ogg[at:at + 4] == b"OggS" and at + 27 <= len(ogg):
+        table = ogg[at + 27:at + 27 + ogg[at + 26]]
+        end = at + 27 + len(table) + sum(table)
+        if ogg[at + 14:at + 18] == ogg[14:18]:  # akış numarası
+            out += ogg[at:end]
+        at = end
+    return out
+
+
 def _ogg(raw: bytes) -> bytes | None:
     """FL'nin .wav dosyalarının çoğu içinde Ogg taşır; yalnız ses sayfalarını verir."""
     out, at, end = b"", 12, min(len(raw), int.from_bytes(raw[4:8], "little") + 8)
@@ -40,7 +52,7 @@ def _ogg(raw: bytes) -> bytes | None:
             pages = _pages(body)
             out = pages if pages[5:6] == b"\2" else out + pages  # 2: akış başı; başlık burada da varsa öndeki yinelenmesin
         at += 8 + size + size % 2
-    return out if out[:4] == b"OggS" else None
+    return _one_stream(out) if out[:4] == b"OggS" else None
 
 
 def audio(path: Path) -> tuple[bytes, str] | None:
@@ -49,8 +61,11 @@ def audio(path: Path) -> tuple[bytes, str] | None:
     if kind not in PLAYABLE or path.stat().st_size > MAX_BYTES:
         return None
     raw = path.read_bytes()
-    if raw[:4] != b"RIFF":
-        return raw, kind
+    if raw[:4] != b"RIFF":  # uzantı yanıltabilir: FL'nin bazı .wav dosyaları doğrudan Ogg'dir
+        if raw[:4] == b"OggS":
+            return _one_stream(_pages(raw)), ".ogg"
+        real = {b"fLaC": ".flac", b"FORM": ".aiff", b"ID3\3": ".mp3", b"ID3\4": ".mp3", b"wvpk": ""}.get(raw[:4], kind)
+        return (raw, real) if raw and real else None
     ogg = _ogg(raw)
     return (ogg, ".ogg") if ogg else (raw, kind)
 

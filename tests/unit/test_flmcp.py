@@ -191,6 +191,36 @@ def test_ambiguous_project_name_is_never_guessed(fl):
     assert gw.daw.snapshot().path == str(flp)
 
 
+def test_open_project_is_the_file_whose_content_matches(fl, monkeypatch):
+    b, gw, flp = fl
+    daw, looks = gw.daw, {}
+    monkeypatch.setattr("auralith.daw.flp_file.look", lambda path: looks[path])
+    looks[flp] = (["Baska"], 0)
+    live = daw.snapshot()
+    names, tempo = [c.name for c in live.channels], live.tempo_bpm
+    old, open_, unlisted = (flp.parent / d / "sarki.flp" for d in ("eski", "acik", "yeni"))
+    for f in (old, open_, unlisted):
+        f.parent.mkdir()
+        f.write_bytes(b"FLhd")
+    looks |= {old: (names, tempo + 5), open_: (names, tempo), unlisted: (names, tempo)}
+    find = daw._project_path
+    daw.project_file, daw.find = None, lambda name: [flp, old, open_]
+    assert find(names, tempo, False) == open_
+    # kaydedilmemiş değişiklik: kanıtlanmış dosya korunur
+    assert find([*names, "Yeni kanal"], tempo + 9, True) == open_
+    # aynı adlı tek dosya bile içeriği uymuyorsa açık proje sayılmaz
+    daw._proven, daw.find = None, lambda name: [flp]
+    assert find(names, tempo, False) is None and find(names, tempo, True) is None
+    # yeni kaydedilen, listede olmayan proje yakındaki klasörde bulunur
+    daw._searched, daw.nearby = ("", 0.0), lambda name: [unlisted]
+    assert find(names, tempo, False) == unlisted
+    # içeriği de aynı iki kopya: yalnız kullanıcının gösterdiği
+    daw._proven, daw.find = None, lambda name: [open_, unlisted]
+    assert find(names, tempo, False) is None
+    daw.project_file = open_
+    assert find(names, tempo, False) == open_
+
+
 def test_project_switch_or_second_window_stops_writing(fl):
     b, gw, _ = fl
     gw.sync()

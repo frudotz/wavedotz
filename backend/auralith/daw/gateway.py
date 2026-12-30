@@ -30,6 +30,14 @@ class Gateway:
         self.lock = threading.RLock()
         self.last_project: str | None = None
 
+    def no_file(self) -> str:
+        ask = getattr(self.daw, "no_file", None)
+        try:
+            with self.lock:
+                return ask() if ask else ""
+        except DawError:
+            return ""  # bağlantı sorunu; asıl adım kendi hatasını verir
+
     def capabilities(self):
         return self.daw.capabilities()
 
@@ -49,12 +57,18 @@ class Gateway:
         """Açık projeyi okur. İkinci değer: önceki revizyondan sonra elle değişiklik var mı."""
         with self.lock:
             snap = self._read()
-            pid = self.store.project_for(f"{self.daw.name}:{snap.path or 'kaydedilmemis:' + snap.title}", snap.title)
+            key = f"{self.daw.name}:{snap.path or 'kaydedilmemis:' + snap.title}"
+            if snap.path and self.last_project:  # dosyası yeni bulundu: konuşma aynı projede sürer
+                self.store.adopt(self.last_project, f"{self.daw.name}:kaydedilmemis:{Path(snap.path).name}", key, snap.title)
+            pid = self.store.project_for(key, snap.title)
             self.last_project = pid
             p = self.store.project(pid)
             if p["active_revision_id"] and \
                     self.store.revision(p["active_revision_id"])["snapshot_hash"] == snapshot_hash(snap):
-                return p, False
+                if self.store.snapshot(p["active_revision_id"]).path == snap.path:
+                    return p, False
+                self.store.add_revision(pid, snap, "Proje dosyası bulundu" if snap.path else "Proje dosyası belirsiz")
+                return self.store.project(pid), False
             manual = p["active_revision_id"] is not None
             self.store.add_revision(pid, snap, "FL Studio'da elle değişiklik" if manual else "İlk okuma")
             return self.store.project(pid), manual
