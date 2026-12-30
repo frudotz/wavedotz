@@ -266,18 +266,6 @@ button:disabled {
   background: transparent;
 }
 
-.btn-send .m1 {
-  fill: var(--g1);
-}
-
-.btn-send .m2 {
-  fill: var(--g2);
-}
-
-.btn-send .m3 {
-  fill: var(--g3);
-}
-
 .btn-send:hover:not(:disabled) .faces {
   filter: brightness(1.15);
 }
@@ -293,11 +281,6 @@ button:disabled {
 .mark {
   stroke: #ffffff;
   stroke-width: 3.6;
-}
-
-.mark-back {
-  stroke: color-mix(in oklab, var(--g4) 80%, transparent);
-  stroke-width: 8;
 }
 
 .mark.halt {
@@ -526,10 +509,6 @@ main > * {
   font-size: 21px;
   line-height: 1.25;
   letter-spacing: -0.008em;
-}
-
-.mark.halt {
-  fill: #ffffff;
 }
 
 .user-meta {
@@ -1726,14 +1705,19 @@ pre {
   inset: 0;
   width: 100%;
   height: 100%;
-  stroke: none;
 }
 
-.m1 { fill: var(--m1); }
-.m2 { fill: var(--m2); }
-.m3 { fill: var(--m3); }
-.m4 { fill: var(--m4); }
-.m5 { fill: var(--m5); }
+.faces polygon {
+  stroke-width: 1.5px; /* closes the hairline that antialiasing leaves between faces */
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.m1 { fill: var(--m1); stroke: var(--m1); }
+.m2 { fill: var(--m2); stroke: var(--m2); }
+.m3 { fill: var(--m3); stroke: var(--m3); }
+.m4 { fill: var(--m4); stroke: var(--m4); }
+.m5 { fill: var(--m5); stroke: var(--m5); }
 
 .off header .faces {
   filter: grayscale(1) brightness(0.7);
@@ -1894,6 +1878,7 @@ pre {
 }
 
 .composer-controls {
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1941,14 +1926,59 @@ pre {
 .framed .shell {
   max-width: none;
   border: 1px solid var(--line-strong);
+  border-radius: 8px; /* same as the window region in widget.py */
+  corner-shape: round;
   overflow: hidden;
 }
 
-.mode-hint {
-  padding: 0 22px 8px;
-  margin: 5px 0 0;
-  font-size: 11.5px;
+.info {
+  flex: none;
+}
+
+.btn-info {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  corner-shape: round;
+  background: transparent;
   color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.btn-info:hover,
+.btn-info:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.bubble {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: max-content;
+  max-width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  corner-shape: round;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.4;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.btn-info:hover + .bubble,
+.btn-info:focus + .bubble {
+  visibility: visible;
 }
 
 @media (max-width: 380px) {
