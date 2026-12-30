@@ -8,7 +8,7 @@
 FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini yazarsın, model bir değişiklik planı önerir, Auralith planı denetler, onayını alır, uygular ve sonucu FL Studio'dan geri okuyarak doğrular.
 
 - Model FL Studio'ya doğrudan yazamaz. Yalnız tanımlı işlemlerden oluşan bir plan önerir.
-- Her değişiklikten önce projenin kopyası alınır. Kaynak `.flp` dosyanın üzerine yazılmaz.
+- Her değişiklikten önce projenin kopyası alınır. `.flp` dosyan yalnız sonucu beğenince ya da bir dizilişi onaylayınca, eskisi yedeklenip değiştirilir.
 - Ses ölçümü ve mastering bilgisayarında yapılır. Kısa kayıtlar yalnız Ayarlar'dan izin verirsen yapay zekâya dinletilir.
 - Geri bildirimlerin Obsidian'da açılabilen notlara yazılır. Sohbetteki beğeni ve itirazların da işlenir, sonraki önerilerde zevkin olarak kullanılır.
 

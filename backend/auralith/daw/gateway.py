@@ -12,12 +12,12 @@ from ..core.contracts import Mode, Plan, Proposal, Scope, Snapshot, Support, new
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision, Unavailable
 from ..storage.store import Store, snapshot_hash
 from . import ops
-from .base import DawAdapter, DawBusy, DawDirty, DawDisconnected, DawError
+from .base import DawAdapter, DawBusy, DawDisconnected, DawError
 
 
 @dataclass
 class Outcome:
-    status: str  # applied | prepared | cancelled | restored | needs_human
+    status: str  # applied | cancelled | restored | needs_human
     revision: dict | None = None
     applied: int = 0
     message: str = ""
@@ -75,8 +75,8 @@ class Gateway:
         if ops.file_plan(proposal):  # sorun onaydan önce ve model düzeltebilecekken görülsün
             try:
                 with self.lock:
-                    self.daw.prepare(proposal.operations, snap, dry_run=True)
-            except (DawDirty, DawDisconnected, OSError) as e:
+                    self.daw.arrange(proposal.operations, snap, dry_run=True)
+            except (DawDisconnected, OSError) as e:
                 raise Unavailable(str(e)) from e
             except DawError as e:
                 raise Invalid(str(e)) from e
@@ -139,15 +139,15 @@ class Gateway:
         self.store.set_checkpoint(revision["id"], art["id"])
         return self.store.revision(revision["id"])
 
-    def _adds_channel(self, plan: Plan) -> bool:
-        return hasattr(self.daw, "busy") and not ops.file_plan(plan.proposal) and any(
-            op.type in ("add_sample_channel", "load_instrument") for op in plan.proposal.operations)
+    def _needs_quiet(self, plan: Plan) -> bool:
+        return hasattr(self.daw, "busy") and any(
+            op.type in ("add_sample_channel", "load_instrument", "arrange_patterns") for op in plan.proposal.operations)
 
     def must_stop(self, plan: Plan) -> bool:
-        """Plan kanal ekliyor ve şarkı çalıyor: FL çalarken kanal eklenmez."""
+        """Şarkı çalıyor ve plan kanal ekliyor ya da FL'yi yeniden açıyor."""
         with self.lock:
             try:
-                return self._adds_channel(plan) and self.daw.playing()
+                return self._needs_quiet(plan) and self.daw.playing()
             except DawError:
                 return False
 
@@ -159,8 +159,8 @@ class Gateway:
                 pass  # hâlâ çalıyorsa çağıran bekler
 
     def busy(self, plan: Plan) -> str:
-        """Kanal eklemeye engel (çalan şarkı, açık menü) varsa kullanıcıya söylenecek neden; yoksa boş."""
-        if not self._adds_channel(plan):
+        """Uygulamaya engel (çalan şarkı, açık menü) varsa kullanıcıya söylenecek neden; yoksa boş."""
+        if not self._needs_quiet(plan):
             return ""
         with self.lock:
             try:
@@ -195,7 +195,7 @@ class Gateway:
             if cancelled():
                 return Outcome("cancelled", message="Hiçbir işlem uygulanmadı.")
             if ops.file_plan(plan.proposal):
-                return self._prepare(plan, base, state, emit)
+                return self._arrange(plan, base, state, emit)
             try:
                 base = self._checkpoint(project_id, base)
             except (AuralithError, DawError, OSError) as e:
@@ -277,22 +277,49 @@ class Gateway:
                                f"Durduruldu. {done}/{len(plan.proposal.operations)} işlem uygulanmıştı ve duruyor.")
             return Outcome("applied", rev, done, f"{done} işlem uygulandı ve doğrulandı.")
 
-    def _prepare(self, plan: Plan, base: dict, state: Snapshot, emit) -> Outcome:
-        """Açık projeye dokunmaz; değişiklikler yeni bir dosyadadır, revizyon açılmaz."""
-        keys = [f"{plan.id}:{n}" for n in range(len(plan.proposal.operations))]
+    def _arrange(self, plan: Plan, base: dict, state: Snapshot, emit) -> Outcome:
+        """Playlist yalnız dosyadan değişir: proje yedeklenir, kaydedilir, dosyası değiştirilir ve FL yeniden açılır."""
+        pid, count = base["project_id"], len(plan.proposal.operations)
+        _, diff, expected = ops.review(state, plan.proposal, Scope(), self.capabilities())
+        keys = [f"{plan.id}:{n}" for n in range(count)]
         for n, key in enumerate(keys):
             self.store.journal(key, plan, n, None)
         try:
-            path = self.daw.prepare(plan.proposal.operations, state)
+            base = self._checkpoint(pid, base)  # diskteki dosyanın kayıttan önceki hâli
+            if self._read().dirty:
+                seen = (self.daw.layout() or {}).get("playlist")
+                self.daw.save()
+                base = self._checkpoint(pid, base)
+                if (self.daw.layout() or {}).get("playlist") != seen:  # model bu klipleri görmedi, silmesin
+                    raise DawError("Playlist'te kaydedilmemiş değişikliğin vardı. Projeyi yedekleyip kaydettim; "
+                                   "dizilişi yeniden iste ki o hâlini de hesaba katayım.")
+            emit("checkpoint.created", revision=base["number"], message="Proje yedeklendi ve kaydedildi.")
+            emit("file.ready", message="Diziliş dosyaya yazılıyor; FL Studio kapanıp aynı projeyle yeniden açılacak.")
+            actual = self.daw.arrange(plan.proposal.operations, state)
+        except DawDisconnected as e:
+            for key in keys:
+                self.store.journal_end(key, "unknown", error=str(e))
+            return Outcome("needs_human", base, 0, str(e))
         except (AuralithError, DawError, OSError) as e:
             for key in keys:
                 self.store.journal_end(key, "failed", error=str(e))
-            raise Unavailable(f"Yeni proje dosyası hazırlanamadı; açık projen değişmedi. {e}") from e
-        for key in keys:
-            self.store.journal_end(key, "applied", path.name)
-        emit("file.ready", message=f"Yeni proje dosyası hazır: {path.name}")
-        return Outcome("prepared", base, len(keys), f"Yeni proje dosyası hazır: {path}\n\nFL Studio'da File > Open ile "
-                       "aç. Açık projen ve dosyası değişmedi.")
+            raise Unavailable(f"Diziliş yapılamadı. {e}") from e
+        wrong = ops.mismatches(expected, actual)
+        for key, d in zip(keys, diff):
+            self.store.journal_end(key, "failed" if wrong else "applied", d["after"], error="; ".join(wrong[:3]))
+        if wrong:
+            return self._roll_back(pid, base, actual, "Yeniden açılan proje beklenenden farklı: " + "; ".join(wrong[:3]), emit)
+        for n, d in enumerate(diff):
+            emit("operation.applied", position=n, **d)
+        rev = self.store.add_revision(pid, actual, plan.proposal.summary[:200])
+        try:
+            rev = self._checkpoint(pid, rev)
+        except (AuralithError, DawError, OSError) as e:
+            emit("verify.completed", revision=rev["number"], ok=True, message=f"Yeni hâlin yedeği alınamadı: {e}")
+        else:
+            emit("verify.completed", revision=rev["number"], ok=True, message="Sonuç geri okunarak doğrulandı.")
+        return Outcome("applied", rev, count, "Diziliş açık projede hazır; FL Studio projeyi yeniden açtı. "
+                       "Beğenmezsen \"geri al\" yaz.")
 
     def capture(self, seconds: float, start_bar: int | None,
                 project_id: str | None = None, pattern: int | None = None) -> tuple[dict, Path, float]:
@@ -333,7 +360,7 @@ class Gateway:
                 raise Conflict("Son değişiklikten sonra projeyi elle düzenlemişsin; düzenlemen kaybolmasın diye geri "
                                "alınmadı. FL'de Ctrl+Z kullanabilirsin.")
             self.restore(self.store.revision_no(project_id, number)["id"])
-            return "Son değişiklik geri alındı. Proje dosyasına dokunulmadı."
+            return "Son değişiklik geri alındı."
 
     def _roll_back(self, pid: str, base: dict, seen: Snapshot, why: str, emit) -> Outcome:
         path = self.store.artifact_path(base["flp_artifact_id"])

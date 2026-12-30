@@ -19,10 +19,6 @@ class DawBusy(DawError):
     """Kullanıcı FL'de bir şey yapıyor (çalıyor, menü açık); hiçbir şey yazılmadı."""
 
 
-class DawDirty(DawError):
-    """Kaydedilmemiş değişiklik var; model değil kullanıcı çözebilir."""
-
-
 class DawAdapter(Protocol):
     name: str
 
@@ -62,8 +58,10 @@ class DawAdapter(Protocol):
     def layout(self) -> dict | None:
         """Kayıtlı dosyadan notalar ve Playlist; okunamıyorsa None."""
 
-    def prepare(self, operations: list[Operation], expected: Snapshot, dry_run: bool = False) -> Path:
-        """İşlemleri projenin yeni bir dosya kopyasında yapar; açık projeye ve dosyasına dokunmaz."""
+    def arrange(self, operations: list[Operation], expected: Snapshot, dry_run: bool = False) -> Snapshot | None:
+        """İşlemleri kaydedilmiş proje dosyasında yapıp projeyi yeniden açar, okunan hâlini döndürür.
+
+        `dry_run`: yalnız denetler. Kaydetme ve yedek çağıranın işidir."""
 
     def render(self, target: Path, timeout: float) -> Path:
         """Tam mix WAV yazar."""
