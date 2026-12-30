@@ -22,6 +22,8 @@ operations'ı boş bırak, summary'de ne gerektiğini ve riskini yazıp kullanı
 başlar; mixer 0 Master'dır. Yeni pattern için kullanılmayan bir numara seç.
 - Kanal ses düğmesi 0-1 arasıdır ve dB değildir. Mixer sesi dB'dir. Notalarda başlangıç ve süre vuruş (beat) birimidir.
 - write_notes o kanalın o pattern'deki bütün notalarını verdiğin listeyle DEĞİŞTİRİR; korunacak notaları da yaz.
+- "Biraz" gibi küçük bir düzeltmede YAZDIĞIN NOTALAR'dan başla: beğenilen yeri koru, yalnız sorunlu notaları değiştir, \
+değişmeyen kanalı hiç yazma. Baştan yazma.
 - slide:true nota kendi vurmaz; aynı anda süren notayı kendi perdesine kaydırır (808 kayması). Altında süren nota yoksa kullanma.
 - Sesi duymadın. ÖLÇÜM içindeki "dinleme", kısa kaydı dinleyen başka bir modelin yorumudur: karakter ve denge için ipucu \
 say; perde, ton ve sayı için kanıt sayma, onları notalardan ve ölçümden al. ÖLÇÜM bölümü yoksa ses hakkında ölçülmüş gibi konuşma; belirsizliği uncertainties'e yaz.
@@ -143,7 +145,8 @@ def compact_snapshot(s: Snapshot, limit: int = 60_000) -> str:
 
 def build(role: Role, req: RunRequest, snap: Snapshot, caps: dict[str, Capability], memory: list[MemoryHit],
           metrics: dict | None, history: list[dict], feedback: str, library: dict | None = None,
-          layout: dict | None = None, can_listen: bool = False, can_audition: bool = False, params: dict | None = None) -> str:
+          layout: dict | None = None, can_listen: bool = False, can_audition: bool = False, params: dict | None = None,
+          written: dict | None = None) -> str:
     ops = available_operations(caps)
     parts = [COMMON, ROLES[role],
              "ÇIKTI: yalnız tek bir JSON nesnesi, başka metin yok:\n"
@@ -158,6 +161,17 @@ def build(role: Role, req: RunRequest, snap: Snapshot, caps: dict[str, Capabilit
     if layout:
         parts.append("KAYITLI DOSYA (son kayıttaki notalar ve Playlist; kaydedilmemiş değişiklik burada görünmez): "
                      + _json(layout))
+    if written:  # en yeni pattern'ler önce sığar
+        rows, size = {}, 0
+        for p in sorted(written, reverse=True):
+            rows[p] = {c: [[n["pitch"], n["start_beat"], n["length_beat"], n["velocity"], *([1] if n.get("slide") else [])]
+                           for n in notes] for c, notes in written[p].items()}
+            size += len(_json(rows[p]))
+            if size > 30_000:
+                del rows[p]
+                break
+        parts.append("YAZDIĞIN NOTALAR (pattern → kanal → [pitch, start_beat, length_beat, velocity, slide]; kullanıcı elle "
+                     "değiştirdiyse farklı olabilir): " + _json(rows))
     if memory:
         parts.append("HAFIZA (confirmed: uygula; validated ve candidate: kullanıcının geçmiş yorumları, zevkini buradan çıkar ve ses seçimi, ritim, mix, diziliş kararlarında kullan; İSTEK ile çelişirse İSTEK geçerlidir):\n" + "\n".join(
             f"- [{m.note_id} v{m.version} {m.status}] {m.snippet}" for m in memory))
