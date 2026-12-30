@@ -320,12 +320,12 @@ def create_app(s: Services, token: str) -> FastAPI:
 
     @app.get("/v1/library", **v1)
     def library():
-        return s.library.status()
+        return {**s.library.status(), "projects": s.projects.status()}
 
     @app.post("/v1/library/scan", status_code=202, **v1)
     def library_scan():
         s.library.refresh_soon()
-        return s.library.status()
+        return {**s.library.status(), "projects": s.projects.status()}
 
     @app.get("/v1/library/samples", **v1)
     def library_samples(q: str = Query(default="", max_length=200), type: str = "",
