@@ -43,6 +43,7 @@ OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
 SAMPLER = Path("Data/Patches/Plugin database/Generators/Sampler/Sampler.fst")
 NOTE_EXTRA = ("velocity", "pan", "release", "fcut", "fres", "color", "pitchofs", "slide", "porta", "muted")
 LOST = re.compile(r"unavailable|status unknown|timed out|no response", re.I)
+STATE = "durum.json"  # kopyanın yanındaki durum kaydı; dosyası bilinmeyen projede kopyanın kendisi
 NO_FILE = ("Açık projenin dosyası belirlenemedi; FL Studio yalnız adını bildiriyor. Projeyi Ctrl+S ile kaydet, sonra "
            "klasörünü buraya yaz. Örnek: proje yolu D:\\Müzik\\Projem")
 READS = {"project.metadata", "mixer.snapshot", "channels.all", "patterns.list", "transport.status", "plugins.params",
@@ -72,6 +73,9 @@ CAPS: dict[str, tuple[Support, str, str]] = {
 assert set(CAPS) == set(CAPABILITY_NAMES)
 
 
+UNSAVED = "Kaydedilmemiş proje"  # hiç kaydedilmemiş projede pencere başlığında dosya adı yoktur
+
+
 def window_project_name() -> str | None:
     """Açık projenin dosya adı, FL ana pencere başlığından. Birden çok FL açıksa hedef belirsizdir: None."""
     if os.name != "nt":
@@ -90,7 +94,18 @@ def window_project_name() -> str | None:
                 found.append(m.group(1).strip())
         return True
     user32.EnumWindows(visit, None)
-    return found[0] if len(windows) == len(found) == 1 else None
+    return (found or [UNSAVED])[0] if len(windows) == 1 else None
+
+
+def fl_process() -> int | None:
+    """Açık FL Studio'nun süreç numarası: FL kapanıp açıldıysa önceki oturumun adımları geri alınamaz."""
+    if os.name != "nt":
+        return None
+    pid = ctypes.c_ulong()
+    find = ctypes.windll.user32.FindWindowW
+    find.restype = ctypes.c_void_p
+    ctypes.windll.user32.GetWindowThreadProcessId(ctypes.c_void_p(find("TFruityLoopsMainForm", None)), ctypes.byref(pid))
+    return pid.value or None
 
 
 def piano_roll_visible() -> bool:
@@ -245,6 +260,8 @@ class FlMcpDaw:
                  window_name=window_project_name, find=find_projects, fl_dir: Path | None = None,
                  roll_visible: Callable[[], bool] = piano_roll_visible, recorder: Any = None,
                  relaunch: Callable[..., dict] = relaunch):
+        self.process: Callable[[], int | None] = fl_process if client is None else lambda: None
+        self._pid: int | None = None
         if client is None:
             try:
                 from fl_studio_mcp import file_bridge
@@ -323,6 +340,10 @@ class FlMcpDaw:
     def snapshot(self) -> Snapshot:
         with self._lock:
             self._open = self.window_name()
+            if (pid := self.process()) != self._pid:
+                if self._pid:
+                    self._forget()
+                self._pid = pid
             meta = self._call("project.metadata")
             mix = self._call("mixer.snapshot")
             chans = self._call("channels.all")["channels"]
@@ -361,7 +382,7 @@ class FlMcpDaw:
 
         Kesin olmayan durumda tahmin edilmez: yanlış dosya yedeklenir ya da değiştirilirdi."""
         name = self.window_name()
-        if not name:
+        if not name or name == UNSAVED:
             return None
 
         def usable(f: Path | None) -> bool:
@@ -399,10 +420,16 @@ class FlMcpDaw:
         """Değişiklik için gereken proje dosyası bilinmiyorsa kullanıcıya söylenecek söz."""
         return "" if self._path or self.snapshot().path else NO_FILE
 
+    def _forget(self) -> None:
+        self._steps.clear()  # FL'nin geri alma geçmişi de sıfırlandı; eski hâle dosyadan dönülür
+        self._marks.clear()
+        self._shown.clear()
+        self._history = self._base = self._copied = None
+
     def _same_project(self) -> None:
         name = self.window_name()
         if not name or name != self._open:
-            raise DawError("Açık proje doğrulanamadı: tek FL Studio penceresi ve kaydedilmiş, aynı proje açık olmalı.")
+            raise DawError("Açık proje doğrulanamadı: tek FL Studio penceresi ve aynı proje açık olmalı.")
 
     # --- yazma ------------------------------------------------------------
     def apply(self, op: Operation, notes: str | None = None) -> str | None:
@@ -784,10 +811,13 @@ class FlMcpDaw:
     def checkpoint(self, target: Path, expected: Snapshot) -> Path:
         with self._lock:
             snap = self.snapshot()
-            if not snap.path:
-                raise DawError(NO_FILE)
-            if snap.path != expected.path or ops.mismatches(expected, snap, exact=True):
+            if ops.other_project(snap, expected) or ops.mismatches(expected, snap, exact=True):
                 raise DawError("Proje değişti ya da başka bir proje açıldı.")
+            state = target / STATE
+            if not snap.path:  # dosya yok ya da bilinmiyor: geri dönüş bu oturumdaki adımlarla yapılır
+                state.write_text(snap.model_dump_json(), encoding="utf-8")
+                self._marks[state.resolve()] = len(self._steps)
+                return state
             src = Path(snap.path)
             before = _trace(src)
             out = target / src.name
@@ -802,7 +832,7 @@ class FlMcpDaw:
                 tmp.unlink()
                 raise DawError("Proje kopyalanırken kaydedildi; yeniden dene.")
             os.replace(tmp, out)
-            (target / "durum.json").write_text(snap.model_dump_json(), encoding="utf-8")
+            state.write_text(snap.model_dump_json(), encoding="utf-8")
             self._marks[out.resolve()] = len(self._steps)
             self._base, self._copied = out, before
             return out
@@ -811,17 +841,20 @@ class FlMcpDaw:
         checkpoint = checkpoint.resolve()  # Store Python'unda aynı kopya iki ayrı yolla gelebilir
         with self._lock:
             if checkpoint not in self._marks:
-                state = checkpoint.parent / "durum.json"
+                state = checkpoint.parent / STATE
+                if checkpoint.name == STATE:
+                    raise DawError("O hâl hiç kaydedilmemişti ve o zamandan beri FL Studio ya da Auralith yeniden açıldı; "
+                                   "geri dönülemiyor.")
                 if state.is_file() and Snapshot.model_validate_json(state.read_text(encoding="utf-8")).dirty:
                     raise DawError("Bu revizyon hiç kaydedilmemişti; dosyası yok. Kaydedilmiş bir revizyon seç.")
                 self._reopen(checkpoint.read_bytes())  # notalar okunamadığı için alan alan dönmek eksik kalırdı
                 return
             try:
-                want = Snapshot.model_validate_json((checkpoint.parent / "durum.json").read_text(encoding="utf-8"))
+                want = Snapshot.model_validate_json((checkpoint.parent / STATE).read_text(encoding="utf-8"))
             except (OSError, ValueError) as e:
                 raise DawError(f"Kopyanın durum kaydı okunamadı: {e}") from e
             now = self.snapshot()
-            if self._open != checkpoint.name:
+            if checkpoint.name != STATE and self._open != checkpoint.name:
                 raise DawError(f"FL Studio'da başka bir proje açık. Kopya: {checkpoint}")
             changed = ops.mismatches(expected, now, exact=True) if expected else []
             if changed:
@@ -874,7 +907,7 @@ class FlMcpDaw:
             left += [f"ses kanalı {c.name}" for c in now.channels[len(want.channels):]]
             old = {p.index for p in want.patterns}
             left += [f"boş pattern {p.index} ({p.name})" for p in now.patterns if p.index not in old]
-            if left and not want.dirty and now.path:  # FL'nin geçmişi yetmedi; o anki dosyada her şey vardı
+            if left and not want.dirty and now.path and checkpoint.name != STATE:  # FL'nin geçmişi yetmedi; o anki dosyada her şey vardı
                 self.save()
                 shutil.copyfile(now.path, checkpoint.parent / "geri-almadan-once.flp")
                 self._reopen(checkpoint.read_bytes())
@@ -967,7 +1000,7 @@ class FlMcpDaw:
             snap = self.snapshot()
             if not snap.path:
                 raise DawError(NO_FILE)
-            if snap.path != expected.path or ops.mismatches(expected, snap, exact=True):
+            if ops.other_project(snap, expected) or ops.mismatches(expected, snap, exact=True):
                 raise DawError("Proje değişti ya da başka bir proje açıldı.")
             if dry_run and snap.dirty:
                 return None  # dosya eski; uygulamadan önce kaydedilir ve o zaman denetlenir
@@ -1025,10 +1058,7 @@ class FlMcpDaw:
                 raise DawError(f"FL Studio yeniden açılamadı ({r.get('error')}); proje dosyan eski hâlinde. "
                                "FL'de açık bir pencere ya da soru varsa kapatıp yeniden iste.")
             raise DawDisconnected(f"FL Studio kapandı ama yeniden açılamadı. Projeyi elle aç: {path.name}")
-        self._steps.clear()  # FL'nin geri alma geçmişi de sıfırlandı; eski hâle dosyadan dönülür
-        self._marks.clear()
-        self._shown.clear()
-        self._history = self._base = self._copied = None
+        self._forget()
         end = time.monotonic() + REOPEN_WAIT
         while True:
             try:
