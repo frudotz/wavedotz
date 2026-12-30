@@ -45,3 +45,5 @@ Durum: kabul, 2026-12-30. FL Studio 26.2.3 ile `tests/e2e/test_real_fl.py` geçt
 ## Menüler ve fare imleci
 
 FL'nin açılır menüsü gerçek imlecin altındaki satırı seçili sayar. Köprü paketi "seçim yok" varsayıp yukarı saydığı için, fare menünün üstündeyken yanlış betik açılıyordu. Satırlar artık her zaman sabit bir uçtan sayılır: betik menüsünde `END` (`browser.from_the_end`), tarayıcı ve dosya menülerinde `HOME`. Tuşlar arada beklenmeden gönderilir.
+
+Betik menüsü, nota okuma bittikten sonra yaklaşık 0,8 sn daha ekranda kalır (26.2.3'te ölçüldü). Kanal eklemeden önce kapanması beklenir; yoksa kendi menümüz kullanıcının açık menüsü sanılır.
