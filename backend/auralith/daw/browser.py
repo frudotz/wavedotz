@@ -24,7 +24,7 @@ from .base import DawBusy, DawDisconnected, DawError
 FOLDER = Path("Audio") / "Recorded" / "Auralith"  # FL'nin arama dizinine giren kullanıcı klasörü
 HELPER = "auralithkanal"  # arama kutusu boşluk kabul etmez; ad başka hiçbir şeyle eşleşmemeli
 CHAR, KEYDOWN, KEYUP, LDOWN, LUP, CLOSE = 0x102, 0x100, 0x101, 0x201, 0x202, 0x10
-DOWN, ENTER, ESC = 0x28, 0x0D, 0x1B
+DOWN, UP, HOME, END, ENTER, ESC = 0x28, 0x26, 0x24, 0x23, 0x0D, 0x1B
 RECENT = 13  # File menüsünde "Recent projects" altındaki ilk satırın sırası (26.2.3)
 
 
@@ -46,6 +46,13 @@ def sampler(template: bytes, sample: Path, channel: int, cut_self: bool) -> byte
     if not {199, 132, 192} <= seen:
         raise DawError("FL Studio'nun Sampler kaydı beklenen biçimde değil.")
     return template[:18] + struct.pack("<I", len(body)) + body
+
+
+def from_the_end(keys: list[int]) -> list[int]:
+    """Köprü menüde satırı "seçim yok" varsayıp yukarı sayar; imleç menünün üstündeyse yanlış satır çalışırdı.
+
+    END her durumda son satırı seçer: ilk UP onun yerini tutar."""
+    return [END, *keys[1:]] if keys and keys[0] == UP and keys[-1] == ENTER else keys
 
 
 def under_header(plain: list[int], lit: list[int]) -> bool:
@@ -139,10 +146,11 @@ class Screen:
         return panel.right - width // 4 <= r.left <= panel.right + width // 4
 
     def press(self, menu: int, *keys: int) -> None:
+        """Tuşlar arada beklenmeden gönderilir: FL menüsü gerçek imlecin altındaki satırı seçer, fare araya girmesin."""
         for key in keys:
             self.u.PostMessageW(menu, KEYDOWN, key, 1)
             self.u.PostMessageW(menu, KEYUP, key, 0xC0000001 - (1 << 32))
-            time.sleep(0.15)
+        time.sleep(0.15)
 
     def _strip(self, hwnd: int) -> list[int]:
         """Menünün sol kenarındaki piksel sütunu; yazı içermez."""
@@ -176,7 +184,7 @@ class Screen:
         menus = self.menus()
         if len(menus) == 1 and abs(self._rect(menus[0]).left - r.left) < 10:
             plain = self._strip(menus[0])
-            self.press(menus[0], *[DOWN] * RECENT)
+            self.press(menus[0], HOME, *[DOWN] * (RECENT - 1))
             time.sleep(0.2)
             if under_header(plain, self._strip(menus[0])):
                 self.press(menus[0], ENTER)
@@ -249,7 +257,7 @@ class ChannelLoader:
             menus = self.screen.menus()
             if len(menus) != 1 or not self.screen.beside_browser(menus[0]):
                 raise DawError("FL Studio beklenen menüyü açmadı; hiçbir şey seçilmedi.")
-            self.screen.press(menus[0], DOWN, DOWN, ENTER)  # 1: Send to selected channel, 2: Open in new channel
+            self.screen.press(menus[0], HOME, DOWN, ENTER)  # 1: Send to selected channel, 2: Open in new channel
             now = before
             for _ in range(40):  # ağır bir plugin açılırken köprü bir süre yanıt vermeyebilir
                 self.wait(0.5)
