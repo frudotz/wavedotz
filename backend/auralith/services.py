@@ -26,6 +26,7 @@ from .locking import fl_writer
 from .memory.feedback import Feedback
 from .memory.importer import Entry, create_project_card, scan
 from .memory.index import Index, normalize
+from .memory import starter
 from .memory.preferences import Preferences
 from .memory.vault import Vault
 from .orchestrator.engine import Engine
@@ -106,6 +107,11 @@ class Services:
         self._start_memory()
 
     def _start_memory(self) -> None:
+        if self.config.memory.vault_write:
+            try:
+                starter.seed(self.vault, self.home / "seeds.json")
+            except (AuralithError, OSError, ValueError):
+                log.exception("başlangıç notları yazılamadı")
         self.index.rebuild()  # dizinleme kuralı sürümle değişmiş olabilir
         if self.config.memory.vault_write:
             self.scheduler.start()
@@ -139,6 +145,11 @@ class Services:
             raise Invalid("Bilinmeyen plugin işlevi.")
         cfg.save(self.home, new)
         self.config = new
+        if new.ui.producer_name != old.ui.producer_name and new.memory.vault_write:
+            try:
+                starter.set_name(self.vault, new.ui.producer_name.strip())
+            except (AuralithError, OSError, ValueError):
+                log.exception("kimlik notu yazılamadı")
         if hasattr(self.daw, "project_file"):
             with self.gateway.lock:
                 self.daw.project_file = new.daw.project_file
@@ -195,8 +206,10 @@ class Services:
                      if p.status in (PreferenceStatus.CANDIDATE, PreferenceStatus.VALIDATED)
                      and p.id in taste and applies(p)][:4]
             known |= {h.note_id for h in fresh}
-            return (confirmed + fresh + [h for h in self.index.search(query)
-                                         if h.note_id not in known and usable(h)])[:10]
+            me = starter.identity(self.vault)
+            return ([me] if me else []) + (confirmed + fresh + [h for h in self.index.search(query)
+                                         if h.note_id not in known and usable(h)
+                                         and h.path != starter.IDENTITY])[:10]
         except Exception:
             log.exception("hafıza okunamadı")  # hafıza olmadan da çalışılır
             return []

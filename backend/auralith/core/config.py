@@ -8,6 +8,7 @@ import yaml
 from pydantic import Field
 
 from .contracts import Budget, Mode, Strict
+from .paths import data_dir as data_dir
 
 
 class ModelRef(Strict):
@@ -61,7 +62,17 @@ class Library(Strict):
     plugin_roles: dict[str, str] = Field(default_factory=dict, max_length=5000)  # plugin adı -> işlev düzeltmesi
 
 
+THEMES = ("mor", "mavi", "kirmizi", "yesil", "sari", "kontrast")
+
+
+class Ui(Strict):
+    producer_name: str = Field(default="", max_length=60)  # boşsa panel ilk açılışta sorar
+    theme: str = Field(default="mor", pattern=f"^({'|'.join(THEMES)})$")
+    open_with_fl: bool = True  # FL açılınca sohbet balonu gelir
+
+
 class Config(Strict):
+    ui: Ui = Field(default_factory=Ui)
     models: Models = Field(default_factory=Models)
     execution: Execution = Field(default_factory=Execution)
     privacy: Privacy = Field(default_factory=Privacy)
@@ -70,16 +81,6 @@ class Config(Strict):
     updates: Updates = Field(default_factory=Updates)
     library: Library = Field(default_factory=Library)
     vault_path: Path | None = None
-
-
-def data_dir() -> Path:
-    base = os.environ.get("AURALITH_HOME")
-    if base:
-        d = Path(base).resolve()
-    else:
-        d = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "Auralith"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
 
 
 def load(home: Path) -> Config:

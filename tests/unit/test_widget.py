@@ -144,3 +144,31 @@ def test_browser_that_refuses_to_end_is_not_abandoned(widget, monkeypatch):
     widget.panel, widget.shown, widget.service.wait = None, False, slow
     widget.toggle()
     assert widget.service and not widget.shown
+
+
+@pytest.fixture
+def ticking(widget, monkeypatch):
+    """FL ile kendiliğinden gelmiş, paneli kapalı ikon."""
+    widget.closed = []
+    widget.home, widget.link, widget.panel, widget.shown = None, {}, None, False
+    widget.service, widget.with_fl, widget.misses, widget.last_check, widget.asked = None, True, 0, -100, 0
+    widget.last_ping = float("inf")
+    widget.root = SimpleNamespace(destroy=lambda: widget.closed.append(1), after=lambda *_: None)
+    widget._asked = lambda: 0
+    monkeypatch.setattr("auralith.widget.read_link", lambda _: widget.link)
+    monkeypatch.setattr("auralith.widget.listening", lambda _: True)
+    return widget
+
+
+def test_icon_that_came_with_fl_leaves_with_fl(ticking):
+    ticking._tick()
+    assert not ticking.closed and not ticking.shown
+    ticking.w.fl, ticking.last_check = lambda: None, -100
+    ticking._tick()
+    assert ticking.closed
+
+
+def test_icon_opened_from_the_start_menu_stays_without_fl(ticking):
+    ticking.w.fl, ticking.with_fl = lambda: None, False
+    ticking._tick()
+    assert not ticking.closed
