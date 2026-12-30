@@ -333,6 +333,21 @@ def test_menu_reload_needs_no_restart(playlist):
     assert execute(gw, ARRANGE).status == "applied"
 
 
+@pytest.mark.parametrize("asks", [False, True])
+def test_reload_waits_for_the_menu_and_gives_up_on_a_question(fl, monkeypatch, asks):
+    from auralith.daw import flmcp
+    _, gw, flp = fl
+    open_menus = [[1], [1], [], [], [], []]
+
+    class Screen:
+        def reopen_recent(self): return True
+        def cancel_question(self): return asks
+        def menus(self): return open_menus.pop(0)
+    monkeypatch.setattr(flmcp.browser, "Screen", Screen)
+    monkeypatch.setattr(flmcp.time, "sleep", lambda s: None)
+    assert gw.daw._reload(flp) is not asks and len(open_menus) == (6 if asks else 1)
+
+
 def test_only_the_first_recent_project_row_is_accepted():
     from auralith.daw.browser import under_header
     menu = [1] * 60 + [5] + [1] * 20 + [7] * 14 + [1] * 60  # satırlar, ince ayraç, başlık şeridi, son projeler
