@@ -77,7 +77,7 @@ class Services:
         self.daw = daw or make_daw(self.config, home)
         self.gateway = Gateway(self.store, self.daw)
         self.providers = providers if providers is not None else cli_providers(home)
-        self.library = catalog or Catalog(lambda: self.config)
+        self.library = catalog or Catalog(lambda: self.config, heard=home / "sounds.json")
         if hasattr(self.daw, "find_effect"):
             self.daw.find_effect = self.library.effect_preset
         if hasattr(self.daw, "find_sample"):
@@ -220,9 +220,11 @@ class Services:
             return None
         try:
             what = " ".join(last["plan"]["proposal"]["summary"].split())[:300]
+            files = [o["file"] for o in last["plan"]["proposal"]["operations"] if o.get("file")]
+            sounds = f" (sesler: {', '.join(files)[:250]})" if files else ""  # sonraki ses seçimini etkiler
             fid = self.feedbacks.record(FeedbackIn(
                 revision_id=last["result_revision_id"], decision="approve" if verdict == "liked" else "revise",
-                comment=f"Kullanıcı {'beğendi' if verdict == 'liked' else 'beğenmedi'}: \"{said[:400]}\". Değişiklik: {what}"))
+                comment=f"Kullanıcı {'beğendi' if verdict == 'liked' else 'beğenmedi'}{sounds}: \"{said[:400]}\". Değişiklik: {what}"))
             candidate = self.feedbacks.curate(fid)
             if candidate:
                 self.preferences.validate(candidate.id)

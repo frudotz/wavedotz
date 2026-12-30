@@ -22,6 +22,7 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | Beğenilince projeyi kaydetme | PARTIAL (eski dosya yedeklenir) | Gerçek bir şarkının kopyasında bir kez geçti; yedek eski dosyayla aynı çıktı |
 | Susturma, adlandırma, pattern oluşturma | SUPPORTED / PARTIAL | Yalnız taklit köprü |
 | Ses yakalama ve dinletme | SUPPORTED (Windows) | Gerçek FL ve Antigravity ile sohbetten geçti |
+| Ses seçerken adayları dinletme | SUPPORTED (izinle) | Gerçek FL ve Antigravity ile tek mesajdan geçti: 9 aday dinlendi; 3 ses, pattern, notalar ve seviyeler eklendi, 111 sn. `.wv` dinletilemez |
 | Açık projeye ses kanalı ekleme | PARTIAL (`cut_self` doğrulanmadı) | Arka arkaya iki sesle sürücü düzeyinde geçti; sohbetten uçtan uca denenmedi |
 | Playlist dizme | PARTIAL (yeni .flp kopyası) | Gerçek bir şarkıdan hazırlanıp geri okundu; dizilmiş kopya FL'de henüz açılmadı |
 | Render | UNSUPPORTED (WAV elle eklenir) | Yok |

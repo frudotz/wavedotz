@@ -17,6 +17,7 @@ from ..core.contracts import ListenRequest, MemoryHit, Mode, Plan, Risk, Role, R
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision
 from ..daw import ops
 from ..daw.gateway import Gateway
+from ..library import ears
 from ..library.catalog import Catalog
 from ..providers.base import Provider, ProviderBusy, ProviderCancelled, ProviderError
 from ..storage.store import Store
@@ -214,18 +215,20 @@ class Engine:
         hits = self.memory(req.prompt)
         if metrics is None:
             metrics = self._last_metrics(run["project_id"])
-        library = self.library.prompt(req.prompt, role, rid) if self.library else {}
+        library = self.library.prompt(
+            req.prompt, role, rid, liked="\n".join(h.snippet for h in hits if "beğendi" in h.snippet)) if self.library else {}
         layout = self.gateway.layout() if role == Role.PRODUCER else None
         params = self.gateway.plugin_state()
         reviewed, asked, refused = False, [], None
         heard = False
+        audition = bool(self._ear())
 
         def ask() -> tuple[dict, Snapshot, str]:
             project = self.store.project(run["project_id"])
             snap = self.store.snapshot(project["active_revision_id"])
             return project, snap, self._complete(run, role, reason, prompts.build(
                 role, req, snap, self.gateway.capabilities(), hits, metrics, self._history(run), feedback,
-                library, layout, can_listen=not heard, params=params), [h.note_id for h in hits], deadline)
+                library, layout, can_listen=not heard, can_audition=audition, params=params), [h.note_id for h in hits], deadline)
         for left in range(budget["max_revisions"], -1, -1):
             project, snap, text = ask()
             try:
@@ -233,6 +236,11 @@ class Engine:
                 if proposal.listen and not heard:  # çalışma başına bir kez
                     heard = True
                     metrics, feedback = self._hear(run, proposal.listen, metrics, deadline)
+                    project, snap, text = ask()
+                    proposal = prompts.parse(text)
+                if proposal.audition and audition:  # çalışma başına bir kez
+                    audition = False
+                    feedback = self._audition(run, proposal.audition, library, deadline)
                     project, snap, text = ask()
                     proposal = prompts.parse(text)
                 if self.library:
@@ -390,33 +398,76 @@ class Engine:
         return out, ""
 
     def _listen(self, run: dict, x, sr: int, deadline: float) -> str:
-        rid = run["id"]
         if not self.config().privacy.cloud_audio:
             return "Yapılmadı: kaydın yapay zekâya gönderilmesi kapalı. Kullanıcı Ayarlar > Gizlilik'ten açabilir."
-        ref = self.config().models.listener
-        provider = self.providers.get(ref.provider)
-        if not hasattr(provider, "listen"):
+        if not self._ear():
             return "Yapılmadı: seçili dinleyici sağlayıcı ses dinleyemiyor."
+
+        def fill(folder: Path) -> None:
+            write_wav(folder / "mix.wav", x[:sr * LISTEN_SECONDS], sr)
+        try:
+            return self._hearing(run, "Şarkı dinleniyor", prompts.LISTEN, fill, deadline)[:1500]
+        except (ProviderError, BudgetExceeded) as e:
+            if isinstance(e, ProviderCancelled):
+                raise
+            return f"Yapılamadı; yalnız ölçüm var. {e if isinstance(e, BudgetExceeded) else ''}".strip()
+
+    def _audition(self, run: dict, ids: list[str], library: dict, deadline: float) -> str:
+        """Aday sesleri dinletir, duyulanı listeye ekler. Dönen metin yalnız dinletilemediyse doludur."""
+        files = {}
+        for sid, f in self.library.to_hear(ids, library).items():
+            try:
+                got = ears.audio(f)
+            except OSError:
+                got = None
+            if got:
+                files[f"{len(files) + 1:02}{got[1]}"] = (sid, f, got[0])  # dosya adı kulağı yanıltmasın
+        if not files:
+            return ""
+
+        def fill(folder: Path) -> None:
+            for name, (_, _, raw) in files.items():
+                (folder / name).write_bytes(raw)
+        ask = prompts.AUDITION.format(files=", ".join(files), request=run["prompt"][:500])
+        try:
+            said = prompts.parse_audition(self._hearing(run, f"{len(files)} ses dinleniyor", ask, fill, deadline), list(files))
+        except ProviderCancelled:
+            raise
+        except (ProviderError, BudgetExceeded):
+            said = {}
+        try:
+            self.library.remember({files[n][0]: (files[n][1], text) for n, text in said.items()}, library)
+        except OSError:
+            log.exception("dinlenen sesler saklanamadı")
+        return "" if said else "Sesler dinlenemedi; adlarına göre seç ve bunu uncertainties'e yaz."
+
+    def _ear(self) -> Provider | None:
+        """İzin varsa ses dinleyebilen sağlayıcı."""
+        provider = self.providers.get(self.config().models.listener.provider)
+        return provider if self.config().privacy.cloud_audio and hasattr(provider, "listen") else None
+
+    def _hearing(self, run: dict, reason: str, prompt: str, fill: Callable[[Path], None], deadline: float) -> str:
+        rid, ref, provider = run["id"], self.config().models.listener, self._ear()
+        if not provider:  # izin çalışma sırasında kapatılmış olabilir
+            raise ProviderError("Dinleme izni kapalı.")
         if run["budget"]["max_calls"] - self.store.run(rid)["calls_used"] < 2:  # yanıt için de bir çağrı gerekir
-            return "Yapılmadı: model çağrısı sınırı yetmiyor; yalnız ölçüm var."
+            raise BudgetExceeded("Model çağrısı sınırı yetmiyor.")
         left = min(120, deadline - time.monotonic())
         if left <= 0:
-            return "Yapılmadı: süre sınırı doldu; yalnız ölçüm var."
+            raise BudgetExceeded("Süre sınırı doldu.")
         tid = self.store.start_task(rid, "listener", ref.provider, ref.model or "varsayılan", prompts.VERSION,
-                                    "Şarkı dinleniyor", [])
+                                    reason, [])
         self.store.emit(rid, "task.started", task_id=tid, role="listener", provider=ref.provider, model=ref.model,
-                        reason="Şarkı dinleniyor")
+                        reason=reason)
         t0, done, error = time.monotonic(), None, ""
         try:
             with tempfile.TemporaryDirectory(prefix="auralith-dinle-", ignore_cleanup_errors=True) as folder:
-                write_wav(Path(folder) / "mix.wav", x[:sr * LISTEN_SECONDS], sr)
-                done = provider.listen(Path(folder), prompts.LISTEN, ref.model, left, self.cancels[rid])
-            return done.text.strip()[:1500]
-        except ProviderCancelled:
-            raise
+                fill(Path(folder))
+                done = provider.listen(Path(folder), prompt, ref.model, left, self.cancels[rid])
+            return done.text.strip()
         except ProviderError as e:
             error = str(e)
-            return "Yapılamadı; yalnız ölçüm var."
+            raise
         finally:
             self.store.add_usage(rid, tid, ref.provider, ref.model or "varsayılan", done and done.input_tokens,
                                  done and done.output_tokens, time.monotonic() - t0)
