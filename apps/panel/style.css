@@ -43,12 +43,18 @@
 
 :root {
   color-scheme: dark;
-  --bg: color-mix(in oklab, var(--g4) 45%, #121215);
-  --surface: color-mix(in oklab, var(--g4) 55%, #1b1b20);
-  --raised: color-mix(in oklab, var(--g4) 60%, #24242a);
-  --hover: color-mix(in oklab, var(--g3) 38%, #26262c);
-  --hover-strong: color-mix(in oklab, var(--g3) 60%, #303037);
-  --line: color-mix(in oklab, var(--g3) 45%, #2c2c33);
+  --bg: color-mix(in oklab, var(--g4) 34%, #1b1c20);
+  --glass-top: color-mix(in oklab, var(--g3) 40%, #41444b);
+  --glass-low: color-mix(in oklab, var(--g4) 45%, #1a1b1f);
+  --well: color-mix(in oklab, var(--g4) 30%, #101114);
+  --surface: color-mix(in oklab, var(--g4) 36%, #232429);
+  --raised: color-mix(in oklab, var(--g4) 36%, #2d2f35);
+  --hover: color-mix(in oklab, var(--g3) 34%, #35373e);
+  --hover-strong: color-mix(in oklab, var(--g3) 50%, #41444c);
+  --line: color-mix(in oklab, var(--g3) 34%, #3a3c43);
+  --maker: var(--g1);
+  --ear: #ffd84a;
+  --daw: #f4f3f6;
   --line-strong: color-mix(in oklab, var(--g2) 55%, #45454e);
   --text: #f1eff3;
   --dim: color-mix(in oklab, var(--g1) 22%, #a3a3ac);
@@ -65,8 +71,16 @@
   --code-bg: color-mix(in oklab, var(--g4) 40%, #0c0c0e);
 }
 
+:root[data-theme="sari"] {
+  --ear: #ff93c8;
+}
+
 :root[data-theme="kontrast"] {
   --bg: #000000;
+  --glass-top: #000000;
+  --glass-low: #000000;
+  --well: #000000;
+  --maker: #7cc4ff;
   --surface: #000000;
   --raised: #0d0d0d;
   --hover: #262626;
@@ -93,7 +107,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 13.5px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 
 .shell {
@@ -103,7 +117,7 @@ body {
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  background: linear-gradient(180deg, color-mix(in oklab, var(--g3) 55%, var(--bg)), var(--bg) 42%, color-mix(in oklab, var(--g4) 70%, var(--bg)));
+  background: linear-gradient(168deg, var(--glass-top), var(--bg) 46%, var(--glass-low));
   position: relative;
 }
 
@@ -225,7 +239,8 @@ button:disabled {
   display: block;
   width: 100%;
   margin-top: 6px;
-  padding: 9px 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
   text-align: left;
   background: var(--raised);
   color: var(--text);
@@ -237,9 +252,9 @@ button:disabled {
 
 .btn-send {
   flex: none;
-  padding: 7px;
+  padding: 10px;
   border-radius: 50%;
-  background: var(--accent-fill);
+  background: var(--daw);
   color: var(--on-accent);
 }
 
@@ -265,45 +280,26 @@ button:disabled {
 header {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 8px 7px 10px;
-  border-bottom: 1px solid var(--line);
-  background: linear-gradient(100deg, var(--g3), var(--g4));
+  gap: 10px;
+  padding: 12px 10px 10px 16px;
 }
 
 .bridge-status {
   display: flex;
   align-items: center;
+  gap: 5px;
   flex: none;
-  padding: 2px;
-}
-
-.project-head {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 h1 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.rev-pill {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  color: var(--dim);
-  font-size: 11.5px;
-  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
 
 .header-actions {
@@ -408,10 +404,10 @@ main {
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 12px 14px;
+  padding: 12px 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 34px;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
@@ -429,9 +425,9 @@ main > * {
 
 .empty h2 {
   margin: 0 0 10px;
-  font-size: 19px;
-  font-weight: 600;
-  line-height: 1.3;
+  font-size: 25px;
+  font-weight: 680;
+  line-height: 1.2;
 }
 
 .empty-note {
@@ -455,40 +451,163 @@ main > * {
 .run-entry {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .user {
-  align-self: flex-end;
-  max-width: 88%;
-  padding: 8px 12px;
-  border-radius: 13px;
-  background: var(--hover);
   overflow-wrap: anywhere;
 }
 
 .user-text {
+  margin: 0;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-size: 23px;
+  font-weight: 680;
+  line-height: 1.22;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
   white-space: pre-wrap;
 }
 
+.user-text.long {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+
 .user-meta {
-  margin-top: 3px;
-  font-size: 11.5px;
+  margin-top: 4px;
+  font-size: 12px;
   color: var(--dim);
 }
 
 .run-meta {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
   color: var(--dim);
 }
 
 .run-status {
   font-weight: 600;
+}
+
+.run-now {
+  flex: 1;
+  min-width: 0;
+}
+
+.run-budget {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+}
+
+.lane-maker {
+  --lane: var(--maker);
+}
+
+.lane-ear {
+  --lane: var(--ear);
+}
+
+.lane-daw {
+  --lane: var(--daw);
+}
+
+/* --- Steps drawn like a small playlist --- */
+.strip {
+  --lane-h: 38px;
+  display: flex;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--well);
+}
+
+.strip-heads {
+  flex: none;
+  display: grid;
+  grid-template-rows: repeat(3, var(--lane-h));
+  place-items: center;
+  width: 46px;
+  border-right: 1px solid var(--line);
+}
+
+.strip-knob {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--lane);
+}
+
+.strip-knob.off {
+  opacity: 0.28;
+}
+
+.strip-view {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.strip-grid {
+  display: grid;
+  grid-template-rows: repeat(3, var(--lane-h));
+  width: max-content;
+  min-width: 100%;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 47px, var(--line) 47px 48px),
+    repeating-linear-gradient(180deg, transparent 0 calc(var(--lane-h) - 1px), var(--line) calc(var(--lane-h) - 1px) var(--lane-h));
+}
+
+.clip {
+  margin: 4px 1px 5px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--lane);
+  color: #17151a;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: calc(var(--lane-h) - 9px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clip-running {
+  background: linear-gradient(90deg, var(--lane) 45%, color-mix(in oklab, var(--lane) 45%, var(--well)));
+}
+
+.clip-failed {
+  background: var(--bad);
+}
+
+.voice-name {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--lane);
+}
+
+.run-details {
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+.run-details > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.run-details > summary:hover {
+  color: var(--text);
+}
+
+.run-details > div {
+  margin-top: 8px;
 }
 
 .status-running,
@@ -570,22 +689,8 @@ main > * {
   background: var(--accent-fill);
 }
 
-.ops-details {
-  font-size: 12.5px;
-  color: var(--dim);
-}
-
-.ops-details summary {
-  cursor: pointer;
-  color: var(--dim);
-}
-
-.ops-details summary:hover {
-  color: var(--text);
-}
-
 .ops-list {
-  margin: 6px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
   display: flex;
@@ -640,6 +745,19 @@ main > * {
 
 .plan-card.resolved {
   background: var(--surface);
+}
+
+details.plan-card {
+  display: block;
+  padding: 8px 13px;
+}
+
+details.plan-card > summary {
+  cursor: pointer;
+}
+
+details.plan-card > :not(summary) {
+  margin-top: 8px;
 }
 
 .plan-head {
@@ -911,18 +1029,6 @@ pre {
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--raised);
-}
-
-.working {
-  color: var(--dim);
-  font-size: 13px;
-  animation: breathe 1.8s ease-in-out infinite;
-}
-
-@keyframes breathe {
-  50% {
-    opacity: 0.45;
-  }
 }
 
 /* --- Sheets --- */
@@ -1592,18 +1698,42 @@ pre {
 
 /* --- Identity & themes --- */
 .project-names {
+  flex: 1;
   min-width: 0;
 }
 
-.assistant-name {
+.project-sub {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dim);
+}
+
+.logo {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  stroke: none;
+}
+
+.wave {
+  --dot-off: color-mix(in oklab, var(--g1) 22%, transparent);
+  flex: none;
   display: block;
+  width: calc(100% - 28px);
+  height: 74px;
+  margin: 0 14px 6px;
+  border-radius: 18px;
+  background: var(--well);
+  color: color-mix(in oklab, var(--g1) 45%, #ffffff);
+}
+
+.assistant-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--g1);
 }
 
 .gradient-text,
@@ -1688,15 +1818,15 @@ pre {
 
 /* --- Composer --- */
 .composer {
-  margin: 6px 10px 10px;
-  padding: 9px 8px 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--raised);
+  margin: 4px 14px 14px;
+  padding: 13px 10px 10px 16px;
+  border: 1px solid color-mix(in oklab, var(--g1) 24%, var(--line));
+  border-radius: 24px;
+  background: linear-gradient(170deg, var(--hover-strong), var(--raised));
 }
 
 .composer:focus-within {
-  border-color: var(--line-strong);
+  border-color: var(--accent);
 }
 
 .grow-wrap {
@@ -1756,9 +1886,9 @@ pre {
   max-width: 100%;
   padding: 4px 6px;
   border: 1px solid transparent;
-  border-radius: 7px;
-  background: var(--raised);
-  color: var(--dim);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
   font-size: 12.5px;
   cursor: pointer;
 }
@@ -1766,6 +1896,32 @@ pre {
 .bar-select:hover:not(:disabled) {
   color: var(--text);
   background: var(--hover);
+}
+
+.bar-select option {
+  background: var(--raised);
+}
+
+.resize-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.framed header {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.framed .shell {
+  max-width: none;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
 }
 
 .mode-hint {
@@ -1776,7 +1932,7 @@ pre {
 
 @media (max-width: 360px) {
   header {
-    padding: 6px;
+    padding: 8px 6px 8px 10px;
   }
 
   main,
