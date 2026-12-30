@@ -7,7 +7,7 @@ import pytest
 from auralith.core.contracts import Budget, Mode, Proposal, RunRequest, Scope
 from auralith.core.errors import Conflict, Invalid, StaleRevision, Unavailable
 from auralith.daw.base import DawDisconnected, DawError
-from auralith.daw.flmcp import FlMcpDaw
+from auralith.daw.flmcp import UNSAVED, FlMcpDaw
 from auralith.daw.gateway import Gateway
 from auralith.storage.db import Database
 from auralith.storage.store import Store
@@ -158,12 +158,58 @@ def test_writes_and_never_touches_source_file(fl):
     assert (n["midi"], n["time_quarters"], n["duration_quarters"], n["velocity"]) == (40, .5, .25, 77 / 128) and flp.read_bytes() == b"FLhd-v1"
 
 
-def test_unknown_project_blocks_writing(fl):
+@pytest.mark.parametrize("name", ["bilinmeyen.flp", UNSAVED])
+def test_project_without_a_known_file_is_edited_and_undone(fl, name):
+    b, gw, flp = fl
+    gw.daw.project_file, gw.daw.window_name = None, lambda: name
+    old = [dict(n) for n in b.notes[(1, 0)]]
+    out = execute(gw, {"type": "set_tempo", "bpm": 150}, NOTES)
+    project, manual = gw.sync()
+    assert out.status == "applied" and b.tempo == 150 and not manual and gw.daw.snapshot().path is None
+    gw.undo(project["id"], 1)
+    assert b.tempo == 140 and b.notes[(1, 0)] == old and flp.read_bytes() == b"FLhd-v1"
+    with pytest.raises(Unavailable, match="dosyası belirlenemedi"):  # kaydetmek için dosya gerekir
+        b.dirty = True
+        gw.save(project["id"])
+
+
+def test_file_found_while_a_plan_waits_does_not_block_it(fl):
+    b, gw, flp = fl
+    known = gw.sync()[0]["id"]  # dosyanın kendi kaydı önceki oturumdan var
+    gw.last_project = gw.last_snap = None
+    gw.daw.project_file, gw.daw._proven = None, None
+    run = planned(gw, {"type": "set_tempo", "bpm": 150})
+    here = gw.last_project
+    gw.daw.project_file = flp  # onay beklerken bulundu
+    assert run().status == "applied" and b.tempo == 150
+    assert gw.sync()[0]["id"] == here != known and gw.daw.snapshot().path == str(flp)
+
+
+def test_other_project_is_told_apart_without_files(fl):
     b, gw, _ = fl
+    gw.daw.project_file, gw.daw.window_name = None, lambda: UNSAVED
+    run = planned(gw, {"type": "set_tempo", "bpm": 150})
+    first = gw.last_project
     gw.daw.window_name = lambda: "baska.flp"
-    with pytest.raises(Unavailable, match="dosyası belirlenemedi"):
-        execute(gw, {"type": "set_tempo", "bpm": 150})
+    with pytest.raises(StaleRevision):
+        run()
+    assert b.tempo == 140 and gw.last_project != first
+    gw.daw.window_name = lambda: UNSAVED  # aynı adsız pencere, bu kez başka içerik
+    run = planned(gw, {"type": "set_tempo", "bpm": 150})
+    b.ch[0]["name"], b.ch[1]["name"] = "Piyano", "Keman"
+    with pytest.raises(StaleRevision):
+        run()
     assert b.tempo == 140
+
+
+def test_steps_of_a_closed_fl_studio_are_not_undone(fl):
+    b, gw, _ = fl
+    gw.daw.project_file, gw.daw.process = None, lambda: 1
+    execute(gw, {"type": "set_tempo", "bpm": 150})
+    gw.daw.process = lambda: 2
+    with pytest.raises(Unavailable, match="yeniden açıldı"):
+        gw.undo(gw.sync()[0]["id"], 1)
+    assert b.tempo == 150
 
 
 def test_unexpected_notes_after_write_need_human(fl):

@@ -29,6 +29,8 @@ class Gateway:
         self.store, self.daw = store, daw
         self.lock = threading.RLock()
         self.last_project: str | None = None
+        self.last_snap: Snapshot | None = None
+        self.same: dict[str, str] = {}  # dosyası konuşma sürerken bulunan proje -> konuşmanın projesi
 
     def no_file(self) -> str:
         ask = getattr(self.daw, "no_file", None)
@@ -58,20 +60,34 @@ class Gateway:
         with self.lock:
             snap = self._read()
             key = f"{self.daw.name}:{snap.path or 'kaydedilmemis:' + snap.title}"
+            pid = self._continued(snap, key)
             if snap.path and self.last_project:  # dosyası yeni bulundu: konuşma aynı projede sürer
                 self.store.adopt(self.last_project, f"{self.daw.name}:kaydedilmemis:{Path(snap.path).name}", key, snap.title)
-            pid = self.store.project_for(key, snap.title)
-            self.last_project = pid
+            pid = pid or self.store.project_for(key, snap.title)
+            self.last_project, self.last_snap = pid, snap
             p = self.store.project(pid)
             if p["active_revision_id"] and \
                     self.store.revision(p["active_revision_id"])["snapshot_hash"] == snapshot_hash(snap):
-                if self.store.snapshot(p["active_revision_id"]).path == snap.path:
-                    return p, False
-                self.store.add_revision(pid, snap, "Proje dosyası bulundu" if snap.path else "Proje dosyası belirsiz")
-                return self.store.project(pid), False
+                if snap.path and not self.store.snapshot(p["active_revision_id"]).path:
+                    self.store.found_file(p["active_revision_id"], snap)  # müzik aynı; onay bekleyen plan bayatlamasın
+                return p, False
             manual = p["active_revision_id"] is not None
             self.store.add_revision(pid, snap, "FL Studio'da elle değişiklik" if manual else "İlk okuma")
             return self.store.project(pid), manual
+
+    def _continued(self, snap: Snapshot, key: str) -> str | None:
+        """Proje, kayıtlı dosyayla değil açık oturumla tanınır: dosyası bu sırada bulunan ya da belirsizleşen aynı proje."""
+        last = self.last_snap
+        if key in self.same:
+            return self.same[key]
+        if not last or not self.last_project or bool(last.path) == bool(snap.path):
+            return None
+        mine, now = {c.name for c in last.channels}, {c.name for c in snap.channels}
+        if ops.other_project(last, snap) or not (mine & now or mine == now):
+            return None
+        if snap.path:
+            self.same[key] = self.last_project
+        return self.last_project
 
     def plan(self, run_id: str, project: dict, proposal: Proposal, scope: Scope, mode: Mode) -> Plan:
         snap = self.store.snapshot(project["active_revision_id"])
@@ -146,7 +162,7 @@ class Gateway:
         if not path.is_file() or path.stat().st_size == 0:
             raise DawError("Kontrol noktası dosyası oluşmadı.")
         live = self.daw.snapshot()
-        if live.path != want.path or snapshot_hash(live) != revision["snapshot_hash"]:
+        if ops.other_project(live, want) or snapshot_hash(live) != revision["snapshot_hash"]:
             shutil.rmtree(folder)
             raise DawError("Kopya alınırken proje değişti ya da başka bir proje açıldı.")
         art = self.store.add_artifact(pid, revision["id"], "checkpoint", path)
@@ -254,7 +270,7 @@ class Gateway:
                     emit("operation.failed", op=op.type, target=d["target"], message=str(e))
                     return Outcome("needs_human", base, done,
                                    "Bağlantı koptu; yazma durdu. Son işlemin sonucu bilinmiyor.", [str(e)])
-                if actual.path != state.path:
+                if ops.other_project(actual, state):
                     self.store.journal_end(key, "unknown", error="proje değişti")
                     return Outcome("needs_human", base, done, "Çalışma sırasında başka bir proje açıldı ya da proje "
                                    "farklı kaydedildi; yazma durdu. Son işlemin sonucu bilinmiyor.")

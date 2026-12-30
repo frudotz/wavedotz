@@ -6,6 +6,8 @@ import pytest
 from auralith.orchestrator.engine import told_path
 
 PLAN = json.dumps({"summary": "Tempo", "operations": [{"type": "set_tempo", "bpm": 150}]})
+CLIPS = json.dumps({"summary": "Diziliş", "operations": [
+    {"type": "arrange_patterns", "clips": [{"pattern": 1, "track": 1, "start_bar": 1, "bars": 1}]}]})
 
 
 @pytest.mark.parametrize("said, path", [
@@ -16,10 +18,13 @@ def test_only_a_message_about_the_place_is_a_path(said, path):
     assert told_path(said) == path
 
 
-def test_missing_file_is_told_before_the_plan(studio):
+def test_missing_file_matters_only_for_the_playlist(studio):
     st = studio(PLAN)
     st.s.daw.no_file = lambda: "Dosya belirlenemedi."
-    run = st.run("tempoyu 150 yap")
+    assert st.run("tempoyu 150 yap")["status"] == "awaiting_approval"
+    st = studio(CLIPS)
+    st.s.daw.no_file = lambda: "Dosya belirlenemedi."
+    run = st.run("patternleri diz")
     assert run["status"] == "awaiting_human" and run["summary"] == "Dosya belirlenemedi." and len(st.model.prompts) == 1
     assert not run["plan"]
 

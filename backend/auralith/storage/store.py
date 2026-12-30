@@ -88,6 +88,12 @@ class Store:
             c.execute("UPDATE projects SET active_revision=? WHERE id=?", (number, pid))
         return self.revision(rid)
 
+    def found_file(self, rid: str, snap: Snapshot) -> None:
+        """Revizyonun proje dosyası sonradan bulundu; yol müzikal durum değildir, yeni revizyon açılmaz."""
+        with self.db.tx() as c:
+            c.execute("UPDATE revisions SET snapshot=? WHERE id=? AND snapshot_hash=?",
+                      (snap.model_dump_json(), rid, snapshot_hash(snap)))
+
     def _rev(self, r) -> dict:
         return {**{k: r[k] for k in ("id", "project_id", "number", "parent_id", "reason", "created_at",
                                      "snapshot_hash", "flp_artifact_id")}, "restorable": self._present(r["flp_artifact_id"])}
