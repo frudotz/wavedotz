@@ -365,7 +365,6 @@ function autonomousDisabledReason(caps) {
 
 function updateModeControl() {
   const sel = $("modeSelect");
-  const hint = $("modeHint");
   const autonomousAllowed = state.capabilities?.autonomous_allowed !== false;
 
   if (!sel.options.length) {
@@ -387,15 +386,10 @@ function updateModeControl() {
   sel.disabled = isActiveRunRunning() || Boolean(state.protocolMismatch);
 
   const reason = autonomousDisabledReason(state.capabilities);
-  if (reason) {
-    hint.textContent = reason;
-    hint.hidden = false;
-    sel.setAttribute("aria-describedby", "modeHint");
-  } else {
-    hint.textContent = "";
-    hint.hidden = true;
-    sel.removeAttribute("aria-describedby");
-  }
+  $("modeHint").textContent = reason;
+  $("modeInfo").hidden = !reason;
+  if (reason) sel.setAttribute("aria-describedby", "modeHint");
+  else sel.removeAttribute("aria-describedby");
 }
 
 function updateProviderControl() {
