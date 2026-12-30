@@ -198,6 +198,20 @@ export const api = {
   checkUpdate: () => request("/v1/update/check", { method: "POST", body: {} }),
   installUpdate: () =>
     request("/v1/update/install", { method: "POST", body: { confirm: true } }),
+  getLibrary: () => request("/v1/library"),
+  scanLibrary: () => request("/v1/library/scan", { method: "POST", body: {} }),
+  listLibrarySamples: (q = "", type = "", limit = 50) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (type) params.set("type", type);
+    if (limit) params.set("limit", String(limit));
+    return request(`/v1/library/samples?${params.toString()}`);
+  },
+  librarySampleAudioBlob: (sampleId, signal) =>
+    fetchBlob(`/v1/library/samples/${encodeURIComponent(sampleId)}/audio`, { signal }),
+  listLibraryPlugins: () => request("/v1/library/plugins"),
+  openRunKit: (runId) =>
+    request(`/v1/runs/${encodeURIComponent(runId)}/kit`, { method: "POST", body: {} }),
   loginProvider: (providerId) =>
     request(`/v1/providers/${encodeURIComponent(providerId)}/login`, {
       method: "POST",
