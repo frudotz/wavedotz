@@ -17,6 +17,7 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | Nota yazma ve geri okuma | PARTIAL (FL penceresi açık olmalı) | Geçti. 11 kanallı şarkı kopyasında 4 kanala yazma, okuma ve temizleme elle çalıştırılan betikle geçti; aynı durumun `real_fl` testi henüz çalıştırılmadı |
 | Mixer'a efekt ekleme | PARTIAL (komutla kaldırılamaz) | Geçti (Fruity Limiter). Harici VST denenmedi |
 | Kontrol noktası, alanların geri yazılması | PARTIAL (eski .flp elle açılır) | Geçti |
+| Beğenilince projeyi kaydetme | PARTIAL (eski dosya yedeklenir) | Gerçek bir şarkının kopyasında bir kez geçti; yedek eski dosyayla aynı çıktı |
 | Susturma, adlandırma, pattern oluşturma | SUPPORTED / PARTIAL | Yalnız taklit köprü |
 | Render, ses yakalama | UNSUPPORTED (WAV elle eklenir) | Yok |
 | Playlist, plugin parametresi, kanala sample yükleme | UNSUPPORTED | Yok |
