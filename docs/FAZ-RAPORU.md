@@ -1,6 +1,6 @@
 # Faz raporu
 
-Tarih: 2026-12-30. Karar: **CONDITIONAL GO**. Çekirdek deneme DAW'ı ile çalışıyor; gerçek FL Studio testi boş bir projede geçti. Gerçek şarkıyla deneme bekliyor.
+Tarih: 2026-12-30. Karar: **CONDITIONAL GO**. Çekirdek deneme DAW'ı ile çalışıyor; gerçek FL Studio testi boş bir projede geçti. Gerçek bir şarkının kopyasında denemeler sürüyor.
 
 ## Ortam
 
@@ -14,7 +14,7 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 |---|---|---|
 | Kanal, mixer, pattern, tempo okuma | PARTIAL (nota ve playlist hariç) | Geçti |
 | Tempo, kanal sesi, mixer sesi ve pan, yönlendirme yazma | SUPPORTED | Geçti |
-| Nota yazma ve geri okuma | PARTIAL (FL penceresi açık olmalı) | Geçti |
+| Nota yazma ve geri okuma | PARTIAL (FL penceresi açık olmalı) | Geçti. 11 kanallı şarkı kopyasında 4 kanala yazma, okuma ve temizleme elle çalıştırılan betikle geçti; aynı durumun `real_fl` testi henüz çalıştırılmadı |
 | Mixer'a efekt ekleme | PARTIAL (komutla kaldırılamaz) | Geçti (Fruity Limiter). Harici VST denenmedi |
 | Kontrol noktası, alanların geri yazılması | PARTIAL (eski .flp elle açılır) | Geçti |
 | Susturma, adlandırma, pattern oluşturma | SUPPORTED / PARTIAL | Yalnız taklit köprü |
@@ -36,7 +36,7 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | 8 Mastering | CONDITIONAL | Ölçülen hedefler sınanıyor. Bağımsız dinleme yapılmadı |
 | 9 Yayın | CONDITIONAL | Kurulum, açılış ve kaldırma aynı makinede temiz klasörde çalıştı. Başka bilgisayarda denenmedi |
 
-Testler: 263 geçti; gerçek FL testleri ayrı çalıştırılır. Altı bağımsız incelemenin veri kaybı ve doğrulama bulguları düzeltildi, regresyon testleri eklendi. Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
+Testler: 266 geçti; gerçek FL testleri ayrı çalıştırılır. Altı bağımsız incelemenin veri kaybı ve doğrulama bulguları düzeltildi, regresyon testleri eklendi. Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
 
 ## Açık riskler
 

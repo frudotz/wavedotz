@@ -92,6 +92,20 @@ def test_write_readback_and_field_restore(gw):
     assert not ops.mismatches(before, gw.daw.snapshot())
 
 
+def test_notes_reach_the_right_channel(gw):
+    """Açık piyano rulosu seçilen kanala geçmediği için tek kanallı projede görülmeyen hata."""
+    before = gw.daw.snapshot()
+    if len(before.channels) < 2:
+        pytest.skip("Deneme projesinde en az iki kanal olmalı")
+    pat, chans = before.patterns[0].index, [c.index for c in before.channels[:2]]
+    out = execute(gw, [{"type": "write_notes", "pattern": pat, "channel": c, "notes": [
+        {"pitch": 50 + c, "start_beat": 0, "length_beat": .5, "velocity": .5}]} for c in chans])
+    assert out.status == "applied", f"{out}. Deneme projesini kaydetmeden kapat."
+    assert [[n["midi"] for n in gw.daw._export(pat, c)] for c in chans] == [[50 + c] for c in chans]
+    base = gw.store.revision_no(gw.last_project, 1)
+    gw.daw.restore(gw.store.artifact_path(base["flp_artifact_id"]), gw.store.snapshot(out.revision["id"]))
+
+
 def test_load_effect_is_read_back(gw):
     """Efekt komutla kaldırılamaz; deneme projesinde kalır."""
     from auralith.core.config import Config
