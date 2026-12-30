@@ -9,7 +9,7 @@ from pydantic import TypeAdapter, ValidationError
 from ..core.contracts import (REQUIRED_CAPABILITY, Capability, MemoryHit, Operation, Plan, Proposal, Role, RunRequest,
                               Snapshot, Support)
 
-VERSION = "2026-12-30.3"
+VERSION = "2026-12-30.4"
 
 COMMON = """Sen FL Studio içinde çalışan bir prodüksiyon asistanının uzmanısın. Araçların yok, dosya okuyamaz ve \
 FL Studio'ya yazamazsın. Tek çıktın bir değişiklik önerisidir; onu ayrı bir yürütücü doğrular ve uygular.
@@ -17,6 +17,7 @@ FL Studio'ya yazamazsın. Tek çıktın bir değişiklik önerisidir; onu ayrı 
 başlar; mixer 0 Master'dır. Yeni pattern için kullanılmayan bir numara seç.
 - Kanal ses düğmesi 0-1 arasıdır ve dB değildir. Mixer sesi dB'dir. Notalarda başlangıç ve süre vuruş (beat) birimidir.
 - write_notes o kanalın o pattern'deki bütün notalarını verdiğin listeyle DEĞİŞTİRİR; korunacak notaları da yaz.
+- slide:true nota kendi vurmaz; aynı anda süren notayı kendi perdesine kaydırır (808 kayması). Altında süren nota yoksa kullanma.
 - Sesi duymadın. ÖLÇÜM bölümü yoksa ses hakkında ölçülmüş gibi konuşma; belirsizliği uncertainties'e yaz.
 - Müzik özgün olsun; tanınabilir bir eserin melodisini yeniden üretme.
 - Yalnız istenen alanı değiştir. Kullanıcı soru soruyorsa ya da istek bu işlemlerle yapılamıyorsa operations boş \

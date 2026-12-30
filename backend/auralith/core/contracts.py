@@ -88,6 +88,7 @@ class Note(Strict):
     start_beat: float = Field(ge=0, le=4096)
     length_beat: float = Field(gt=0, le=512)
     velocity: float = Field(default=0.78, ge=0, le=1)
+    slide: bool = False  # önceki notayı bu perdeye kaydırır; kendisi vurmaz
 
 
 class ChannelState(Strict):
