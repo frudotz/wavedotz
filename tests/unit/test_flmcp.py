@@ -551,7 +551,8 @@ def test_load_reply_and_project_must_agree(fx):
     ("Pro-Q 3", "FabFilter Pro-Q 3", "FabFilter", True), ("Fruity Limiter", "Fruity limiter", "Image-Line", True),
     ("Pro-Q 3", "FabFilter Pro-Q 3", "", False), ("Ozone 11", "Ozone 11 Imager", "iZotope", False),
     ("Fruity Parametric EQ 2", "Fruity Parametric EQ", "Image-Line", False),
-    ("Fruity Delay 3", "Fruity Delay", "Image-Line", False)])
+    ("Fruity Delay 3", "Fruity Delay", "Image-Line", False), ("Delay", "Delay Line", "Image-Line", False),
+    ("Pro-Q 3", "Pro-Q 3 (FabFilter)", "FabFilter", True)])
 def test_only_the_vendor_may_differ_in_plugin_names(asked, shown, vendor, same):
     from auralith.daw.ops import same_plugin
     assert same_plugin(asked, shown, vendor) is same

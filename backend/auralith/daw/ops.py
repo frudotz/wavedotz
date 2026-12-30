@@ -74,9 +74,17 @@ def same_plugin(asked: str, shown: str, vendor: str = "") -> bool:
     """FL adı üreticiyle ya da onsuz gösterebilir ("Pro-Q 3" = "FabFilter Pro-Q 3"); gerisi birebir aynı olmalı."""
     def words(s: str) -> list[str]:
         return re.findall(r"[^\W_]+", s.casefold())
-    extra = {*words(vendor), "x64"}
-    a, b = ([w for w in words(n) if w not in extra] or words(n) for n in (asked, shown))
-    return bool(a) and a == b
+    maker = words(vendor)
+
+    def product(name: str) -> list[str]:
+        w = [x for x in words(name) if x != "x64"]
+        if maker and len(w) > len(maker):  # yalnız tam üretici adı, başta ya da sonda
+            if w[:len(maker)] == maker:
+                return w[len(maker):]
+            if w[-len(maker):] == maker:
+                return w[:-len(maker)]
+        return w
+    return bool(product(asked)) and product(asked) == product(shown)
 
 
 def settle(state: Snapshot, op: Operation, expected: Snapshot, actual: Snapshot, loaded: str | None) -> Snapshot:
