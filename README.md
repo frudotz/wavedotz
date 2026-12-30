@@ -10,7 +10,7 @@ FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini y
 - Model FL Studio'ya doğrudan yazamaz. Yalnız tanımlı işlemlerden oluşan bir plan önerir.
 - Her değişiklikten önce projenin kopyası alınır. Kaynak `.flp` dosyanın üzerine yazılmaz.
 - Ses ölçümü ve mastering bilgisayarında yapılır. Kısa kayıtlar yalnız Ayarlar'dan izin verirsen yapay zekâya dinletilir.
-- Geri bildirimlerin Obsidian'da açılabilen notlara yazılır. Sen onaylamadan kalıcı kurala dönüşmez.
+- Geri bildirimlerin Obsidian'da açılabilen notlara yazılır. Sohbetteki beğeni ve itirazların da işlenir, sonraki önerilerde zevkin olarak kullanılır.
 
 ## Durum
 

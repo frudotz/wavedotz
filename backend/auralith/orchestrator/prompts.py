@@ -123,7 +123,7 @@ def build(role: Role, req: RunRequest, snap: Snapshot, caps: dict[str, Capabilit
         parts.append("KAYITLI DOSYA (son kayıttaki notalar ve Playlist; kaydedilmemiş değişiklik burada görünmez): "
                      + _json(layout))
     if memory:
-        parts.append("HAFIZA (confirmed: uygula; candidate: yalnız hipotez, uygulanacaksa belirt):\n" + "\n".join(
+        parts.append("HAFIZA (confirmed: uygula; validated ve candidate: kullanıcının geçmiş yorumları, zevkini buradan çıkar ve ses seçimi, ritim, mix, diziliş kararlarında kullan; İSTEK ile çelişirse İSTEK geçerlidir):\n" + "\n".join(
             f"- [{m.note_id} v{m.version} {m.status}] {m.snippet}" for m in memory))
     library = library or {}
     for key, title in (("efektler", "KURULU PLUGINLER, mixer efektleri (işlev → ad)"),

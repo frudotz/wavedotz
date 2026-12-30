@@ -240,6 +240,7 @@ export function applyRunEvent(item, event) {
     case "analysis.ready":
     case "project.saved":
     case "audio.capture":
+    case "memory.learned":
     case "file.ready":
     case "restore.completed":
       if (data.message) item.notices.push({ kind: "info", text: data.message });

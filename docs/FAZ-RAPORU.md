@@ -34,11 +34,11 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | 4 Ses | GO | Sentetik sinyaller ve FFmpeg karşılaştırması. Ses yalnız izinle buluta gider |
 | 5 Üretim | HOLD | Nota, mix, kit önerisi ve efekt ekleme var; gerçek şarkıyla denenmedi |
 | 6 Geri bildirim ve hafıza | GO | Değişmez kayıt, not çakışması, FTS5 arama |
-| 7 Öğrenme | CONDITIONAL | Aday kendiliğinden kural olmuyor. Gerçek kullanım verisi ve holdout sonucu yok |
+| 7 Öğrenme | CONDITIONAL | Sohbet yorumları kendiliğinden aday tercih olur ve isteme girer; kalıcı kural için onay gerekir. Gerçek kullanım verisi ve holdout sonucu yok |
 | 8 Mastering | CONDITIONAL | Ölçülen hedefler sınanıyor. Bağımsız dinleme yapılmadı |
 | 9 Yayın | CONDITIONAL | Kurulum, açılış ve kaldırma aynı makinede temiz klasörde çalıştı. Başka bilgisayarda denenmedi |
 
-Testler: 290 geçti; gerçek FL testleri ayrı çalıştırılır. Altı bağımsız incelemenin veri kaybı ve doğrulama bulguları düzeltildi, regresyon testleri eklendi. Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
+Testler: 291 geçti; gerçek FL testleri ayrı çalıştırılır. Altı bağımsız incelemenin veri kaybı ve doğrulama bulguları düzeltildi, regresyon testleri eklendi. Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
 
 ## Açık riskler
 
