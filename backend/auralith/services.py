@@ -81,6 +81,8 @@ class Services:
         self.library = catalog or Catalog(lambda: self.config, heard=home / "sounds.json")
         if hasattr(self.daw, "find_effect"):
             self.daw.find_effect = self.library.effect_preset
+        if hasattr(self.daw, "seen_before"):
+            self.daw.seen_before = lambda: self.store.project_files(self.daw.name)
         if hasattr(self.daw, "find_sample"):
             self.daw.find_sample = self.library.file
         self.open_folder: Callable[[str], None] = getattr(os, "startfile", lambda p: None)

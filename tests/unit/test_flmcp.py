@@ -212,13 +212,32 @@ def test_open_project_is_the_file_whose_content_matches(fl, monkeypatch):
     daw._proven, daw.find = None, lambda name: [flp]
     assert find(names, tempo, False) is None and find(names, tempo, True) is None
     # yeni kaydedilen, listede olmayan proje yakındaki klasörde bulunur
-    daw._searched, daw.nearby = ("", 0.0), lambda name: [unlisted]
+    daw._searched, daw.nearby = (None, 0.0), lambda name: [unlisted]
     assert find(names, tempo, False) == unlisted
     # içeriği de aynı iki kopya: yalnız kullanıcının gösterdiği
     daw._proven, daw.find = None, lambda name: [open_, unlisted]
     assert find(names, tempo, False) is None
     daw.project_file = open_
     assert find(names, tempo, False) == open_
+
+
+def test_restart_with_unsaved_channels_keeps_the_known_file(fl, monkeypatch):
+    b, gw, flp = fl
+    gw.sync()
+    daw, twin = gw.daw, flp.parent / "eski" / "sarki.flp"
+    twin.parent.mkdir()
+    twin.write_bytes(b"FLhd")
+    names = [c.name for c in daw.snapshot().channels]
+    monkeypatch.setattr("auralith.daw.flp_file.look", lambda path: (names if path == flp else ["Baska"], 120))
+    daw._proven, daw.project_file, daw.find = None, None, lambda name: [twin]  # servis yeniden başladı
+    assert daw._project_path([*names, "Yeni"], 140, True) is None
+    # kanallar değişince bir dakika beklemeden yeniden aranır
+    daw.nearby = lambda name: [flp]
+    assert daw._project_path(names, 140, True) == flp
+    daw._proven, daw.nearby = None, lambda name: []
+    daw.seen_before = lambda: gw.store.project_files(daw.name)
+    assert gw.store.project_files(daw.name) == [flp]
+    assert daw._project_path([*names, "Yeni"], 140, True) == flp
 
 
 def test_project_switch_or_second_window_stops_writing(fl):
