@@ -844,26 +844,24 @@ class FlMcpDaw:
                 return None if dry_run else self._reopen(out.read_bytes())
 
     def _reload(self, path: Path) -> bool:
-        """FL'yi kapatmadan File menüsünden yeniden yükler (~2 sn). FL yüklemeyi bildirmediği için çalma modu (pattern/song)
-        işaret olarak çevrilir: proje dosyadan gelince eski değerine döner. Bu, projeyi kaydedilmemiş yapmaz."""
-        mode = self._call("transport.status").get("loop_mode")
-        if mode not in ("song", "pattern"):
+        """FL'yi kapatmadan File menüsünden yeniden yükler (~2 sn). FL yüklemeyi bildirmez; menü, yükleme bitince kapanır.
+        Çalma modu gibi bir işaret bırakılmaz: projeyi kaydedilmemiş yapıp FL'ye soru sordurabiliyor."""
+        screen = browser.Screen()
+        if not screen.reopen_recent():
             return False
-        self._call("transport.setLoopMode", mode="pattern" if mode == "song" else "song")
-        time.sleep(0.3)
-        if not browser.Screen().reopen_recent():
-            self._call("transport.setLoopMode", mode=mode)
-            return False
-        end = time.monotonic() + REOPEN_WAIT
+        end, quiet = time.monotonic() + REOPEN_WAIT, 0
         while time.monotonic() < end:
             time.sleep(0.5)
+            if screen.cancel_question():
+                return False
             try:
-                if self._call("transport.status").get("loop_mode") == mode and self.window_name() == path.name \
-                        and self._call("project.metadata").get("has_unsaved_changes") is False:
-                    time.sleep(1)
-                    return True
-            except DawError:
-                pass  # ağır proje yüklenirken köprü yanıt vermeyebilir
+                loaded = not screen.menus() and self.window_name() == path.name and \
+                    self._call("project.metadata").get("has_unsaved_changes") is False
+            except DawError:  # ağır proje yüklenirken köprü yanıt vermeyebilir
+                loaded = False
+            quiet = quiet + 1 if loaded else 0
+            if quiet == 3:
+                return True
         return False
 
     def _reopen(self, content: bytes) -> Snapshot:
