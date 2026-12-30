@@ -84,7 +84,7 @@ class Services:
             self.daw.find_sample = self.library.file
         self.open_folder: Callable[[str], None] = getattr(os, "startfile", lambda p: None)
         self.engine = Engine(self.store, self.gateway, self.providers, lambda: self.config, self.recall,
-                             self.library, self.learn)
+                             self.library, self.learn, self.connected)
         self._open_vault()
         self.last_seen = time.time()
         self.stopping = threading.Event()
@@ -103,6 +103,7 @@ class Services:
             "quarterly": lambda: reports.quarterly_report(self.db, self.vault)})
 
     def start(self) -> None:
+        self.provider_status()  # ilk mesajda iş dağıtımı hazır olsun
         self.library.refresh_soon()
         self._start_memory()
 
@@ -159,6 +160,10 @@ class Services:
                 starter.set_name(self.vault, new.ui.producer_name.strip())
             except (AuralithError, OSError, ValueError):
                 log.exception("kimlik notu yazılamadı")
+
+    def connected(self) -> list[str]:
+        """Kurulu ve girişi yapılmış sağlayıcılar; durum henüz okunmadıysa boş."""
+        return [r["id"] for r in self.provider_status() if r["signed_in"]]
 
     def provider_status(self) -> list[dict]:
         """CLI durum komutları yavaştır; 60 saniye saklanır, ilk istek bekletilmez."""

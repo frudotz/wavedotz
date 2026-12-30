@@ -13,7 +13,8 @@ from pathlib import Path
 from ..audio import analysis, render_qa
 from ..audio.wav import read_wav, write_wav
 from ..core.config import Config
-from ..core.contracts import ListenRequest, MemoryHit, Mode, Plan, Risk, Role, RunRequest, RunStatus, Scope, Snapshot, new_id
+from ..core.contracts import (Capability, ListenRequest, MemoryHit, Mode, Plan, Risk, Role, RunRequest, RunStatus,
+                              Scope, Snapshot, Support, new_id)
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision
 from ..daw import ops
 from ..daw.base import DawBusy
@@ -30,6 +31,9 @@ OUTCOME = {S.FAILED: "başarısız oldu", S.CANCELLED: "kullanıcı durdurdu ya 
            S.AWAITING_HUMAN: "yarım kaldı, kullanıcı bakacak"}
 LISTEN_SECONDS = 30
 PLAYBACK_WAIT = 600
+SELF_CHECKS = 2  # yeni hâl beğenilmezse en çok bu kadar kez düzeltilir
+CHECK_SECONDS = 8
+SILENT_OPS = {"rename_channel", "rename_mixer_track", "create_pattern", "set_tempo"}  # sesi değerlendirilmeyen işler
 ACTIVE = {S.QUEUED, S.RUNNING, S.AWAITING_APPROVAL}
 
 
@@ -42,13 +46,34 @@ def _names(text: str) -> str:
     return re.sub(r"(?:[A-Za-z]:|\\\\)[\\/][^\n]*[\\/]", "", text)
 
 
+def _places(plan: Plan) -> dict[str, set[int]]:
+    out: dict[str, set[int]] = {"channel": set(), "track": set(), "pattern": set()}
+    for op in plan.proposal.operations:
+        for field, kind in (("channel", "channel"), ("pattern", "pattern"), ("track", "track"), ("mixer_track", "track")):
+            value = getattr(op, field, None)
+            if isinstance(value, int):
+                out[kind].add(value)
+    return out
+
+
+def _within(plan: Plan, touched: dict[str, set[int]]) -> bool:
+    """Düzeltme yalnız bu çalışmanın yazdığı yerlere mi dokunuyor; yeni ses kanalı serbest, Master değil."""
+    fresh = {op.channel for op in plan.proposal.operations if op.type in ("add_sample_channel", "load_instrument")}
+    where, allowed = _places(plan), {**touched, "channel": touched["channel"] | fresh}
+    return all(where[k] <= allowed[k] for k in where) and 0 not in where["track"] and not any(
+        op.type in ("set_tempo", "arrange_patterns", "load_effect") for op in plan.proposal.operations)
+
+
 class Engine:
     def __init__(self, store: Store, gateway: Gateway, providers: dict[str, Provider],
                  config: Callable[[], Config], memory: Callable[[str], list[MemoryHit]] = lambda q: [],
                  library: Catalog | None = None,
-                 learn: Callable[[dict, str, str], str | None] = lambda last, verdict, said: None):
+                 learn: Callable[[dict, str, str], str | None] = lambda last, verdict, said: None,
+                 connected: Callable[[], list[str]] = lambda: []):
         self.store, self.gateway, self.providers = store, gateway, providers
         self.config, self.memory, self.library, self.learn = config, memory, library, learn
+        self.connected = connected
+        self.before: dict[str, tuple] = {}  # çalışma -> (yer, ses, hız): değişiklikten önceki hâl
         self.cancels: dict[str, threading.Event] = {}  # çalışma bitene kadar aynı nesne
         self.lock = threading.RLock()  # durum geçişi ile iptal kararı birlikte
         self.retry_wait = 2.0
@@ -138,6 +163,7 @@ class Engine:
 
     def _forget(self, run_id: str) -> None:
         self.cancels.pop(run_id, None)
+        self.before.pop(run_id, None)
 
     def _finish(self, run_id: str, status: RunStatus, message: str) -> None:
         failed = status == S.FAILED
@@ -151,7 +177,9 @@ class Engine:
     def _complete(self, run: dict, role, reason: str, prompt: str, memory_ids: list[str], deadline: float) -> str:
         cfg, cancel = self.config(), self.cancels[run["id"]]
         last: ProviderError | None = None
-        for ref in routing.models_for(cfg, role, run["provider"]):
+        shared = routing.share(run["prompt"], role, self.connected(), self.store.recent_calls()) \
+            if cfg.models.auto_share else []
+        for ref in routing.models_for(cfg, role, run["provider"], shared):
             provider = self.providers.get(ref.provider)
             if not provider:
                 last = ProviderError(f"{ref.provider} sağlayıcısı tanımlı değil.")
@@ -204,13 +232,14 @@ class Engine:
         return last if done else None
 
     def _think(self, run: dict, feedback: str = "", metrics: dict | None = None,
-               deadline: float | None = None) -> None:
+               deadline: float | None = None, touched: dict[str, set[int]] | None = None) -> None:
+        """`touched`: bu çalışmanın yazdığı yerler; doluysa kendi beat'ini düzeltme turudur."""
         rid, budget = run["id"], run["budget"]
         if not self.store.move_run(rid, {S.QUEUED, S.RUNNING}, S.RUNNING):
             return
         if self.cancels[rid].is_set():
             raise ProviderCancelled("Durduruldu.")
-        unresolved = feedback  # yalnız sorunlu render sonrası dolu gelir
+        unresolved = "" if touched else feedback  # yalnız sorunlu render sonrası dolu gelir
         deadline = deadline or time.monotonic() + budget["max_seconds"]
         req = RunRequest(prompt=run["prompt"], mode=run["mode"], scope=Scope(**run["scope"]))
         role, reason = routing.route(req.prompt)
@@ -268,6 +297,8 @@ class Engine:
                                "İkinci görüş üzerine plan değişti, düzeltmeyi kontrol et: ") + x for x in asked])
         if self.cancels[rid].is_set():
             raise ProviderCancelled("Durduruldu.")
+        if touched:  # kullanıcının yorumu ilk turda işlendi
+            plan.proposal.verdict = None
         judged = self._last_applied(run) if plan.proposal.verdict else None
         if judged:
             learned = self.learn(judged, plan.proposal.verdict, req.prompt)
@@ -293,7 +324,8 @@ class Engine:
             if unresolved:
                 return self._finish(rid, S.AWAITING_HUMAN, f"{plan.proposal.summary}\n\nDüzelmeyen sorun. {unresolved}")
             return self._finish(rid, S.DONE, plan.proposal.summary)
-        wait = plan.needs_approval and req.mode != Mode.READ_ONLY
+        # Onaylanan beat'in kendi seslerini düzeltmek için yeniden sorulmaz; başka yere dokunan plan yine onay bekler.
+        wait = plan.needs_approval and req.mode != Mode.READ_ONLY and not (touched and _within(plan, touched))
         self.store.emit(rid, "plan.ready", revision=plan.base_revision, plan_id=plan.id, risk=plan.risk,
                         message=plan.proposal.summary)
         if req.mode == Mode.READ_ONLY:
@@ -303,11 +335,11 @@ class Engine:
             if self.cancels[rid].is_set():
                 raise ProviderCancelled("Durduruldu.")
             self.store.move_run(rid, {S.RUNNING}, S.AWAITING_APPROVAL if wait else S.RUNNING, plan=plan,
-                                base_revision=plan.base_revision, seconds_left=deadline - time.monotonic())
+                                base_revision=run["base_revision"] if touched else plan.base_revision, seconds_left=deadline - time.monotonic())
             if wait:
                 self.store.emit(rid, "approval.requested", plan_id=plan.id, risk=plan.risk)
         if not wait:
-            self._apply(self.store.run(rid), plan, approved=False)
+            self._apply(self.store.run(rid), plan, approved=bool(touched), touched=touched)
 
     @staticmethod
     def _note(plan: Plan, lines: list[str]) -> None:
@@ -325,7 +357,10 @@ class Engine:
             return [], [f"alınamadı ({e})"]
 
     def _until_stopped(self, run: dict, plan: Plan) -> bool:
-        """Kullanıcı şarkıyı çalıyorsa ya da menüsü açıksa işinin bitmesini bekler; bu bekleme çalışmanın süresinden yenmez."""
+        """Çalan şarkıyı haber verip durdurur; yeniden çalınırsa ya da menü açıksa bekler. Bekleme çalışmanın süresinden yenmez."""
+        if self.gateway.must_stop(plan):
+            self.store.emit(run["id"], "playback.waiting", message="Değişikliği uygulamak için şarkıyı durduruyorum.")
+            self.gateway.stop_playback()
         why = self.gateway.busy(plan)
         if not why:
             return not self.cancels[run["id"]].is_set()
@@ -338,9 +373,97 @@ class Engine:
         return quiet >= 2
 
     # --- uygulama ----------------------------------------------------------
-    def _apply(self, run: dict, plan: Plan, approved: bool) -> None:
+    def _spot(self, run: dict, plan: Plan, touched: dict[str, set[int]] | None) -> dict | None:
+        """Değişikliğin duyulacağı yer: yazılan pattern, yoksa modelin bu çalışmada dinlediği yer."""
+        if not self._ear() or run["mode"] == Mode.READ_ONLY or ops.file_plan(plan.proposal) or \
+                self.gateway.capabilities().get("audio.capture", Capability()).support != Support.SUPPORTED:
+            return None
+        if touched and run["id"] in self.before:
+            return self.before[run["id"]][0]
+        wrote = [op.pattern for op in plan.proposal.operations if op.type == "write_notes" and op.notes]
+        if wrote:
+            return {"pattern": wrote[-1]}
+        if all(op.type in SILENT_OPS for op in plan.proposal.operations):
+            return None
+        heard = [e.data["spot"] for e in self.store.events(run["id"]) if e.type == "audio.capture" and "spot" in e.data]
+        return heard[-1] if heard else None
+
+    def _take(self, run: dict, spot: dict) -> tuple:
+        project, path, _ = self.gateway.capture(CHECK_SECONDS, spot.get("start_bar", 1), run["project_id"], spot.get("pattern"))
+        try:
+            return read_wav(path)
+        finally:
+            path.unlink(missing_ok=True)
+
+    def _hear_before(self, run: dict, plan: Plan, spot: dict) -> None:
+        """Değişiklikten önceki hâl; yeni pattern'de ya da sessizlikte karşılaştırma yapılmaz."""
+        snap, old = self.store.snapshot(self.store.project(run["project_id"])["active_revision_id"]), None
+        if "pattern" not in spot or any(p.index == spot["pattern"] for p in snap.patterns):
+            self.store.emit(run["id"], "audio.capture", message="Değiştirmeden önceki hâlini kaydediyorum.")
+            try:
+                old = self._take(run, spot)
+            except (AuralithError, OSError, ValueError) as e:
+                log.info("önceki hâl kaydedilemedi: %s", e)
+        self.before[run["id"]] = (spot, old)
+
+    def _check_beat(self, run: dict, plan: Plan, done: str, deadline: float, touched: dict[str, set[int]] | None) -> bool:
+        """Yeni hâli eskisiyle birlikte dinletir; uymuyorsa düzelttirir ya da kullanıcıya sorar.
+
+        True: çalışmayı bu adım bitirdi."""
+        rid = run["id"]
+        if rid not in self.before:
+            return False
+        spot, old = self.before[rid]
+        touched = {k: (touched or {}).get(k, set()) | v for k, v in _places(plan).items()}
+        rounds = sum(e.type == "beat.heard" for e in self.store.events(rid))
+        try:
+            self.store.emit(rid, "audio.capture", message="Yeni hâlini dinliyorum.")
+            new, sr = self._take(run, spot)
+            peak = max([float(abs(new).max()), *([float(abs(old[0]).max())] if old else []), 1e-9])  # ortak kazanç: seviye farkı duyulsun
+            files = {"yeni.wav": new, **({"eski.wav": old[0]} if old else {})}
+            snap = self.store.snapshot(self.store.project(run["project_id"])["active_revision_id"])
+            names = [c.name for c in snap.channels if c.index in touched["channel"] and not c.muted]
+
+            def fill(folder: Path) -> None:
+                for name, x in files.items():
+                    write_wav(folder / name, x * (0.89 / peak), sr)
+            said = self._hearing(run, "Eski ve yeni hâl karşılaştırılıyor" if old else "Yazılan beat dinleniyor",
+                                 prompts.LISTEN_CHANGE.format(
+                                     files=", ".join(files), request=run["prompt"][:500], sounds=", ".join(names)[:500],
+                                     plan=plan.proposal.summary[:600],
+                                     compare=prompts.COMPARE if old else ""), fill, deadline)[:1500]
+        except ProviderCancelled:
+            raise
+        except (AuralithError, ProviderError, BudgetExceeded, OSError, ValueError) as e:
+            log.info("yeni hâl dinlenemedi: %s", e)
+            return False
+        verdict, _, why = said.partition("\n")
+        good, ask = "GEÇER" in verdict, "SOR" in verdict
+        fix = not good and not ask and rounds < SELF_CHECKS
+        self.store.emit(rid, "beat.heard", ok=good, message="Yeni hâlini dinledim, " + (
+            "yerinde." if good else "düzeltiyorum." if fix else "sana soruyorum."))
+        if good:
+            return False
+        if not fix:
+            self._finish(rid, S.DONE, f"{done}\n\nDinleyince emin olamadım:\n{why.strip()}\n\n"
+                         "Böyle kalsın mı, düzelteyim mi, geri mi alayım?")
+            return True
+        try:
+            self._think(self.store.run(rid), f"Planın uygulandı ve dinletildi ({spot}): {why.strip()}\n"
+                        "Yalnız bu değişikliği düzelt: duyulmayan sesin seviyesini aç, baskını kıs, zayıf sesi başka adayla "
+                        "değiştir (eskisini sustur, o kanaldaki notalarını sil), gerekirse vuruşları değiştir. DURUM uygulanmış hâldir.",
+                        None, deadline, touched)
+        except ProviderCancelled:
+            raise
+        except (AuralithError, ProviderError, BudgetExceeded) as e:  # ilk hâli projede duruyor
+            self._finish(rid, S.DONE, f"{done}\n\nDinleyince düzeltmek istedim ama tamamlayamadım: {e}\n{why.strip()}")
+        return True
+
+    def _apply(self, run: dict, plan: Plan, approved: bool, touched: dict[str, set[int]] | None = None) -> None:
         rid, mode, cancel = run["id"], Mode(run["mode"]), self.cancels[run["id"]]
-        out = None
+        out, spot = None, self._spot(run, plan, touched)
+        if spot and rid not in self.before and self._until_stopped(run, plan):
+            self._hear_before(run, plan, spot)
         for _ in range(5):  # beklemeden sonra araya menü ya da çalma girerse yeniden beklenir
             if not self._until_stopped(run, plan):
                 break
@@ -368,6 +491,8 @@ class Engine:
             status = {"cancelled": S.CANCELLED, "restored": S.FAILED}.get(out.status, S.AWAITING_HUMAN)
             return self._finish(rid, status, out.message)
         summary = out.message
+        if spot and self._check_beat(run, plan, summary, deadline, touched):
+            return
         if mode != Mode.AUTONOMOUS:
             return self._finish(rid, S.DONE, summary)
         if late():
@@ -407,9 +532,12 @@ class Engine:
         if deadline - time.monotonic() < want.seconds + 5:
             raise BudgetExceeded("Kalan süre şarkıyı dinlemeye yetmiyor.")
         self.store.emit(rid, "audio.capture",
-                        message=f"Şarkı {want.start_bar}. ölçüden {want.seconds:.0f} sn dinleniyor.")
+                        spot={"pattern": want.pattern} if want.pattern else {"start_bar": want.start_bar},
+                        message=f"Pattern {want.pattern} dinleniyor." if want.pattern else
+                        f"Şarkı {want.start_bar}. ölçüden {want.seconds:.0f} sn dinleniyor.")
         try:
-            project, path, at = self.gateway.capture(want.seconds, want.start_bar, run["project_id"])
+            project, path, at = self.gateway.capture(
+                want.seconds, want.start_bar, run["project_id"], want.pattern)
         except Conflict:
             raise
         except AuralithError as e:

@@ -19,11 +19,30 @@ def route(prompt: str) -> tuple[Role, str]:
     return Role.PRODUCER, "İstek nota ya da düzenle ilgili" if music else "Belirgin mix isteği yok"
 
 
-def models_for(config: Config, role: Role, provider: str | None) -> list[ModelRef]:
+# Yorum gerektirmeyen düzen işleri
+GENERAL = re.compile(r"\b(taşı|kopyala|yeniden adlandır|adını|sustur|yükle|diz(?:ilim|iliş|ip|er)?\b|sırala|yerleştir|tempo|bpm|"
+                     r"yönlendir|geri al|kaydet)", re.I)
+CREATE = re.compile(r"\b(beat|melodi|akor|yaz|oluştur|üret|seç|sert|karanlık|beğenme|kötü|soluk)", re.I)
+OWNER = {"music": "agy", "mix": "codex", "general": "claude"}
+SHARED = ("agy", "codex", "claude")  # eşitlikte öncelik sırası
+LEAD = 3  # işin sahibi, ötekilerden bu kadar çağrı önde olsa da işi alır
+
+
+def share(prompt: str, role: Role, connected: list[str], used: dict[str, int]) -> list[str]:
+    """Girişi yapılmış sağlayıcılar, denenecek sırayla: işin sahibi öndedir ama son günün çağrıları dengelenir."""
+    work = "mix" if role == Role.MIX else "general" if GENERAL.search(prompt) and not CREATE.search(prompt) else "music"
+    rows = [p for p in SHARED if p in connected]
+    return sorted(rows, key=lambda p: (used.get(p, 0) - (LEAD if p == OWNER[work] else 0), SHARED.index(p)))
+
+
+def models_for(config: Config, role: Role, provider: str | None, shared: list[str] | None = None) -> list[ModelRef]:
     """Denenecek modeller, sırayla. Kullanıcı sağlayıcı seçtiyse sessizce başkasına geçilmez."""
     first: ModelRef = getattr(config.models, role.value)
     if role not in (Role.PRODUCER, Role.MIX):
         provider = None  # kullanıcının seçimi öneriyi üreten roldür; eleştirmen bağımsız kalır
+    if shared and not provider and role in (Role.PRODUCER, Role.MIX) and first == ModelRef():
+        rows = [ModelRef(provider=p) for p in shared]
+        return rows + [m for m in config.models.fallbacks if m.provider not in shared]
     if provider and provider != first.provider:
         return [ModelRef(provider=provider)]
     return [first] if provider else [first, *(m for m in config.models.fallbacks if m != first)]
