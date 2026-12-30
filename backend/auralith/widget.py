@@ -23,7 +23,7 @@ from .locking import lock
 LOCK, SHOW, PLACE = "widget.lock", "panel-goster", "pencere.json"
 FL_CLASS, BROWSER_CLASS = "TFruityLoopsMainForm", "Chrome_WidgetWin_1"
 SIZE, PANEL_W, PANEL_H = 48, 440, 760
-PAGE_CLASS, HIDE, CUT = "Chrome_RenderWidgetHostHWND", "Auralith gizle", 34  # HIDE: frame.js'in yazdığı başlık; CUT: style.css .framed
+PAGE_CLASS, HIDE = "Chrome_RenderWidgetHostHWND", "Auralith gizle"  # HIDE: frame.js'in yazdığı başlık
 ICONS = (48, 60, 72, 96, 120, 144)  # %100-%300 ölçek
 TOPMOST, NOTOPMOST = -1, -2
 NOSIZE, NOMOVE, NOZORDER, NOACTIVATE = 1, 2, 4, 0x10
@@ -80,7 +80,7 @@ class Windows:
         self.u.FindWindowExW.argtypes = (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
         self.u.SetWindowRgn.argtypes = (wintypes.HWND, wintypes.HANDLE, wintypes.BOOL)
         self.g, self.dwm = ctypes.WinDLL("gdi32"), ctypes.WinDLL("dwmapi")
-        self.g.CreatePolygonRgn.restype = wintypes.HANDLE
+        self.g.CreateRectRgn.restype = wintypes.HANDLE
         self.g.DeleteObject.argtypes = (wintypes.HANDLE,)
         self.scale = self.u.GetDpiForSystem() / 96
 
@@ -131,11 +131,8 @@ class Windows:
         return inner[0] - outer[0], inner[1] - outer[1], inner[2] - outer[0], inner[3] - outer[1]
 
     def cut(self, hwnd: int, box: tuple[int, int, int, int]) -> bool:
-        """Pencerenin yalnız verilen bölümü, iki kesik köşeyle görünür."""
-        (left, top, right, bottom), c = box, round(CUT * self.scale)
-        points = (wintypes.POINT * 6)((left, top), (right - c, top), (right, top + c), (right, bottom),
-                                      (left + c, bottom), (left, bottom - c))
-        region = self.g.CreatePolygonRgn(points, 6, 1)
+        """Pencerenin yalnız verilen bölümü görünür."""
+        region = self.g.CreateRectRgn(*box)
         if self.u.SetWindowRgn(hwnd, region, True):
             for what, off in ((38, 1), (34, -2)):  # Windows 11'in cam arka planı ve kenar çizgisi kesilen bölümde görünmesin
                 self.dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), what, ctypes.byref(ctypes.c_int(off)), 4)

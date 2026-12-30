@@ -43,6 +43,12 @@
 
 :root {
   color-scheme: dark;
+  --face: Bahnschrift, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --m1: color-mix(in oklab, var(--g2) 84%, var(--g4));
+  --m2: color-mix(in oklab, var(--g2) 66%, var(--g4));
+  --m3: color-mix(in oklab, var(--g3) 88%, var(--g2));
+  --m4: color-mix(in oklab, var(--g3) 74%, var(--g4));
+  --m5: color-mix(in oklab, var(--g3) 34%, var(--g4));
   --bg: color-mix(in oklab, var(--g4) 34%, #1b1c20);
   --surface: color-mix(in oklab, var(--g4) 36%, #232429);
   --raised: color-mix(in oklab, var(--g4) 36%, #2d2f35);
@@ -74,6 +80,11 @@
 }
 
 :root[data-theme="kontrast"] {
+  --m1: #5c5c5c;
+  --m2: #444444;
+  --m3: #333333;
+  --m4: #1f1f1f;
+  --m5: #0d0d0d;
   --bg: #000000;
   --maker: #7cc4ff;
   --surface: #000000;
@@ -92,7 +103,7 @@
 ::before,
 ::after {
   box-sizing: border-box;
-  corner-shape: bevel; /* one cut corner, like the crystal */
+  corner-shape: bevel; /* dots are small diamonds */
 }
 
 [hidden] {
@@ -105,7 +116,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 14.5px/1.45 var(--face);
 }
 
 .shell {
@@ -166,7 +177,6 @@ input {
 button {
   cursor: pointer;
   border: 0;
-  border-radius: 0 9px 0 0;
   transition: background-color 0.12s, color 0.12s, border-color 0.12s;
 }
 
@@ -238,7 +248,6 @@ button:disabled {
   width: 100%;
   margin-top: 6px;
   padding: 11px 14px;
-  border-radius: 0 14px 0 0;
   text-align: left;
   background: var(--raised);
   color: var(--text);
@@ -249,32 +258,50 @@ button:disabled {
 }
 
 .btn-send {
+  position: relative;
   flex: none;
+  width: 104px;
+  min-height: 76px;
   padding: 0;
   background: transparent;
 }
 
-.send-crystal {
-  width: 40px;
-  height: 54px;
-  stroke: none;
+.btn-send .m1 {
+  fill: var(--g1);
 }
 
-.btn-send:hover:not(:disabled) .send-crystal {
-  filter: brightness(1.18);
+.btn-send .m2 {
+  fill: var(--g2);
+}
+
+.btn-send .m3 {
+  fill: var(--g3);
+}
+
+.btn-send:hover:not(:disabled) .faces {
+  filter: brightness(1.15);
+}
+
+.send-icon {
+  position: absolute;
+  left: 46px;
+  top: calc(50% - 17px);
+  width: 34px;
+  height: 34px;
 }
 
 .mark {
-  fill: none;
   stroke: #ffffff;
-  stroke-width: 36;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-width: 3.6;
 }
 
 .mark-back {
-  stroke: color-mix(in oklab, var(--g4) 75%, transparent);
-  stroke-width: 72;
+  stroke: color-mix(in oklab, var(--g4) 80%, transparent);
+  stroke-width: 8;
+}
+
+.mark.halt {
+  fill: #ffffff;
 }
 
 .btn-send.running .go,
@@ -284,28 +311,43 @@ button:disabled {
 
 /* --- Header & banners --- */
 header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 12px 4px 20px;
+  position: relative;
+  flex: none;
+  height: 142px;
+  color: #ffffff;
 }
 
 h1 {
   margin: 0;
-  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  font-size: 15.5px;
-  font-weight: 650;
-  line-height: 1.25;
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.15;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .header-actions {
+  position: absolute;
+  top: 10px;
+  right: 10px;
   display: flex;
-  align-items: center;
   gap: 2px;
-  flex: none;
+}
+
+.header-actions .btn-icon {
+  color: #ffffff;
+}
+
+.header-actions .btn-icon:hover:not(:disabled),
+.header-actions .btn-icon[aria-expanded="true"] {
+  background: color-mix(in srgb, #000000 45%, transparent);
+  color: #ffffff;
+}
+
+/* An open sheet needs the height more than the picture */
+.shell:has(.sheet:not([hidden])) header {
+  height: 86px;
 }
 
 .banner {
@@ -378,7 +420,6 @@ h1 {
   max-width: 420px;
   width: 100%;
   padding: 16px;
-  border-radius: 0 14px 0 0;
   background: var(--raised);
   border: 1px solid var(--line);
   display: flex;
@@ -403,7 +444,7 @@ main {
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 6px 20px 18px;
+  padding: 14px 20px 18px;
   display: flex;
   flex-direction: column;
   gap: 34px;
@@ -440,7 +481,6 @@ main > * {
 .state-box {
   margin: 12px 0;
   padding: 12px;
-  border-radius: 0 14px 0 0;
   background: var(--raised);
   color: var(--dim);
   font-size: 13px;
@@ -454,19 +494,26 @@ main > * {
 }
 
 .user {
-  padding: 1px 0 1px 12px;
-  border-left: 3px solid var(--maker);
   overflow-wrap: anywhere;
 }
 
 .user-text {
   margin: 0;
+  font-size: 16px;
   white-space: pre-wrap;
+}
+
+.user-text::before {
+  content: "“";
+}
+
+.user-text::after {
+  content: "”";
 }
 
 .headline {
   margin: 0;
-  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--face);
   font-size: 26px;
   font-weight: 660;
   line-height: 1.18;
@@ -508,42 +555,102 @@ main > * {
   --lane: var(--daw);
 }
 
-/* --- Steps: the pulse line running down --- */
+/* --- The pulse line running down through the steps --- */
+.flow {
+  position: relative;
+}
+
+.flow::before {
+  content: "";
+  position: absolute;
+  left: 22px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--line-strong);
+}
+
 .steps {
   margin: 0;
   padding: 0;
   list-style: none;
-  background: linear-gradient(var(--line-strong), var(--line-strong)) 23px 0 / 2px 100% no-repeat;
 }
 
 .step {
+  position: relative;
   display: flex;
-  gap: 12px;
-  padding: 5px 0 9px;
+  gap: 16px;
+  padding-bottom: 20px;
 }
 
-.step svg {
+.step > .peak {
   flex: none;
   width: 48px;
-  height: 26px;
-  margin-top: 6px;
+  height: 30px;
+  margin-left: -1px;
+  background: linear-gradient(90deg, transparent 20px, var(--bg) 20px 28px, transparent 28px);
   overflow: visible;
   stroke: var(--lane);
-  stroke-width: 2.6;
+  stroke-width: 2.8;
+}
+
+.step-running > .peak {
+  animation: breathe var(--beat, 0.5s) steps(5) infinite alternate;
+}
+
+.step-failed {
+  --lane: var(--bad);
 }
 
 .step > div {
+  flex: 1;
   min-width: 0;
-  color: var(--text);
   overflow-wrap: anywhere;
 }
 
+.step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+
 .step-who {
+  font-weight: 600;
   color: var(--lane);
 }
 
-.step-line {
+.step-text + details .step-text {
+  margin-top: 4px;
+}
+
+.step-text {
+  white-space: pre-line;
+}
+
+.step-line,
+.step summary {
+  font-size: 13px;
   color: var(--dim);
+}
+
+.step summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.result {
+  padding-bottom: 0;
+}
+
+.result > div {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.result .step-who {
+  margin-bottom: -8px;
 }
 
 /* --- Before and after --- */
@@ -560,7 +667,6 @@ main > * {
   align-items: center;
   gap: 2px 10px;
   padding: 9px 14px 7px 12px;
-  border-radius: 0 14px 0 0;
   background: var(--raised);
   color: var(--text);
   text-align: left;
@@ -614,19 +720,6 @@ main > * {
   flex-basis: 100%;
 }
 
-.voice {
-  padding: 11px 14px;
-  border-radius: 0 16px 0 0;
-  background: var(--surface);
-}
-
-.voice-name {
-  margin: 0 0 2px;
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--lane);
-}
-
 .run-details {
   font-size: 12.5px;
   color: var(--dim);
@@ -642,7 +735,7 @@ main > * {
 }
 
 .run-details > div {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .dot {
@@ -685,7 +778,6 @@ main > * {
 /* --- Plan card --- */
 .plan-card {
   padding: 12px 13px;
-  border-radius: 0 14px 0 0;
   background: var(--raised);
   display: flex;
   flex-direction: column;
@@ -702,6 +794,8 @@ details.plan-card {
 }
 
 details.plan-card > summary {
+  width: auto;
+  color: var(--text);
   cursor: pointer;
 }
 
@@ -750,7 +844,6 @@ details.plan-card > :not(summary) {
 
 .diff-item {
   padding: 7px 9px;
-  border-radius: 0 9px 0 0;
   background: var(--bg);
   border: 1px solid var(--line);
   display: flex;
@@ -801,7 +894,6 @@ details.plan-card > :not(summary) {
 /* --- Recommended sample kit --- */
 .kit-card {
   padding: 11px 12px;
-  border-radius: 0 14px 0 0;
   background: var(--raised);
   display: flex;
   flex-direction: column;
@@ -824,7 +916,6 @@ details.plan-card > :not(summary) {
   gap: 8px;
   flex-wrap: wrap;
   padding: 6px 8px;
-  border-radius: 0 9px 0 0;
   background: var(--bg);
   border: 1px solid var(--line);
 }
@@ -900,7 +991,6 @@ code {
 .assistant :not(pre) > code,
 .plan-summary :not(pre) > code {
   padding: 1px 5px;
-  border-radius: 0;
   background: var(--raised);
 }
 
@@ -908,7 +998,6 @@ pre {
   margin: 6px 0 0;
   padding: 9px 10px;
   overflow: auto;
-  border-radius: 0 9px 0 0;
   background: var(--code-bg);
   font-size: 12px;
 }
@@ -916,7 +1005,6 @@ pre {
 /* --- Feedback card --- */
 .feedback-card {
   padding: 11px 12px;
-  border-radius: 0 14px 0 0;
   background: var(--raised);
   display: flex;
   flex-direction: column;
@@ -974,7 +1062,6 @@ pre {
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 0 9px 0 0;
   background: var(--raised);
 }
 
@@ -1037,7 +1124,6 @@ pre {
 
 .card {
   padding: 11px 12px;
-  border-radius: 0 14px 0 0;
   background: var(--raised);
   display: flex;
   flex-direction: column;
@@ -1071,7 +1157,6 @@ pre {
 
 .confirm-box {
   padding: 9px 10px;
-  border-radius: 0 9px 0 0;
   background: var(--warn-bg);
   border: 1px solid var(--line);
   display: flex;
@@ -1105,7 +1190,6 @@ pre {
 
 .metric-pill {
   padding: 2px 7px;
-  border-radius: 0;
   background: var(--bg);
   border: 1px solid var(--line);
   font-size: 12px;
@@ -1152,7 +1236,6 @@ pre {
 
 .attach-box {
   padding: 9px 10px;
-  border-radius: 0 9px 0 0;
   background: var(--bg);
   border: 1px solid var(--line);
   display: flex;
@@ -1176,7 +1259,6 @@ pre {
 
 .master-form {
   padding: 9px 10px;
-  border-radius: 0 9px 0 0;
   background: var(--bg);
   border: 1px solid var(--line);
   display: flex;
@@ -1186,7 +1268,6 @@ pre {
 
 .delivery-box {
   padding: 8px 9px;
-  border-radius: 0 9px 0 0;
   background: var(--bg);
   border: 1px solid var(--line);
   display: flex;
@@ -1284,7 +1365,6 @@ pre {
   min-width: 0;
   padding: 6px 9px;
   border: 1px solid var(--line);
-  border-radius: 0 9px 0 0;
   background: var(--bg);
   color: var(--text);
 }
@@ -1405,7 +1485,6 @@ pre {
 
 .plugin-item {
   padding: 8px 9px;
-  border-radius: 0 9px 0 0;
   background: var(--bg);
   border: 1px solid var(--line);
   display: flex;
@@ -1525,7 +1604,6 @@ pre {
 .badge {
   display: inline-block;
   padding: 1px 7px;
-  border-radius: 0;
   font-size: 11.5px;
   font-weight: 600;
   background: var(--bg);
@@ -1596,7 +1674,6 @@ pre {
 .inline-error {
   margin: 0;
   padding: 7px 10px;
-  border-radius: 0 9px 0 0;
   background: var(--bad-bg);
   color: var(--bad);
   font-size: 12.5px;
@@ -1612,7 +1689,6 @@ pre {
 .inline-good {
   margin: 0;
   padding: 7px 10px;
-  border-radius: 0 9px 0 0;
   background: var(--good-bg);
   color: var(--good);
   font-size: 12.5px;
@@ -1639,116 +1715,28 @@ pre {
 
 /* --- Identity & themes --- */
 .project-names {
-  flex: 1;
-  min-width: 0;
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  bottom: 14px;
 }
 
-.wave {
-  height: 168px;
-  flex: none;
-  overflow: hidden;
-}
-
-.shell:has(.sheet:not([hidden])) .crystal {
-  display: none;
-}
-
-.crystal svg {
+.faces {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   stroke: none;
-  width: auto;
-  height: auto;
 }
 
-.crystal .line,
-.crystal .peak path {
-  fill: none;
-  stroke: var(--line-strong);
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
+.m1 { fill: var(--m1); }
+.m2 { fill: var(--m2); }
+.m3 { fill: var(--m3); }
+.m4 { fill: var(--m4); }
+.m5 { fill: var(--m5); }
 
-.crystal .line-lit {
-  stroke: var(--accent);
-}
-
-.crystal .peak {
-  cursor: pointer;
-}
-
-.crystal .peak path {
-  stroke: var(--lane);
-  stroke-width: 3;
-}
-
-.crystal .peak-failed path,
-.step.peak-failed path {
-  stroke: var(--bad);
-}
-
-.stage-label,
-.stage-note {
-  fill: var(--text);
-  font-size: 13px;
-}
-
-.stage-note {
-  fill: var(--dim);
-}
-
-.face {
-  fill: color-mix(in oklab, var(--g3) 34%, var(--raised));
-  stroke: var(--bg);
-  stroke-width: 5;
-}
-
-.face-1 {
-  fill: var(--g1);
-}
-
-.face-2 {
-  fill: color-mix(in oklab, var(--g1) 35%, var(--g2));
-}
-
-.face-3 {
-  fill: var(--g3);
-}
-
-.face-4 {
-  fill: color-mix(in oklab, var(--g3) 55%, var(--g4));
-}
-
-.face-5 {
-  fill: var(--g2);
-}
-
-.face-6 {
-  fill: color-mix(in oklab, var(--g1) 60%, var(--g2));
-}
-
-.face-next {
-  animation: breathe 1.4s steps(6) infinite alternate;
-}
-
-.beat {
-  fill: none;
-  stroke: #ffffff;
-  stroke-width: 22;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.beat-back {
-  stroke: color-mix(in oklab, var(--g4) 75%, transparent);
-  stroke-width: 40;
-}
-
-.gem-off .beat {
-  stroke: var(--line-strong);
-}
-
-.gem-work .beat:not(.beat-back) {
-  animation: breathe var(--beat, 0.5s) steps(5) infinite alternate;
+.off header .faces {
+  filter: grayscale(1) brightness(0.7);
 }
 
 @keyframes breathe {
@@ -1759,12 +1747,11 @@ pre {
 
 .assistant-name {
   display: block;
-  font-size: 12.5px;
-  color: var(--dim);
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13px;
+  color: #ffffff;
 }
 
 .gradient-text,
@@ -1799,7 +1786,6 @@ pre {
   max-width: 380px;
   padding: 20px;
   border: 1px solid var(--line-strong);
-  border-radius: 0 24px 0 24px;
   background: var(--surface);
 }
 
@@ -1823,7 +1809,6 @@ pre {
   gap: 4px;
   padding: 5px;
   border: 1px solid transparent;
-  border-radius: 0 14px 0 0;
   text-align: center;
   cursor: pointer;
 }
@@ -1843,25 +1828,19 @@ pre {
 .theme-swatch {
   height: 30px;
   border: 1px solid var(--line);
-  border-radius: 0 9px 0 0;
   background: linear-gradient(100deg, var(--g1), var(--g2), var(--g3), var(--g4));
 }
 
 /* --- Composer --- */
 .composer {
-  margin: 2px 14px 16px 20px;
+  flex: none;
+  background: var(--raised);
 }
 
 .grow-wrap {
   flex: 1;
   min-width: 0;
   display: grid;
-  padding: 7px 0 9px;
-  border-bottom: 2px solid var(--line-strong);
-}
-
-.grow-wrap:focus-within {
-  border-color: var(--accent);
 }
 
 .grow-wrap::after {
@@ -1895,10 +1874,23 @@ pre {
   opacity: 1;
 }
 
+.composer:focus-within {
+  box-shadow: inset 0 2px var(--accent);
+}
+
+.composer-main {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 4px 8px 22px;
+}
+
+.composer-main .bar-select:first-child {
+  margin-left: -6px;
+}
+
 .composer-bar {
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
+  align-items: stretch;
 }
 
 .composer-controls {
@@ -1915,7 +1907,6 @@ pre {
   max-width: 100%;
   padding: 4px 6px;
   border: 1px solid transparent;
-  border-radius: 0 9px 0 0;
   background: transparent;
   color: var(--text);
   font-size: 12.5px;
@@ -1950,42 +1941,23 @@ pre {
 .framed .shell {
   max-width: none;
   border: 1px solid var(--line-strong);
-  border-radius: 0 34px; /* widget.py cuts the window at the same size */
   overflow: hidden;
 }
 
-.framed header {
-  padding-right: 40px;
-}
-
-.framed .composer {
-  margin-left: 32px;
-}
-
 .mode-hint {
+  padding: 0 22px 8px;
   margin: 5px 0 0;
   font-size: 11.5px;
   color: var(--dim);
 }
 
-@media (max-width: 360px) {
-  header {
-    padding: 8px 6px 8px 10px;
+@media (max-width: 380px) {
+  main {
+    padding-inline: 12px;
   }
 
-  main,
-  .sheet {
-    padding: 10px;
-  }
-
-  .composer {
-    margin: 4px 6px 8px;
-    padding: 8px 6px 6px 10px;
-  }
-
-  .bar-select {
-    font-size: 12px;
-    padding: 3px 4px;
+  .step {
+    gap: 8px;
   }
 }
 
