@@ -217,6 +217,10 @@ class ChannelLoader:
         return "FL Studio'da açık bir menü var; onu kapat." if self.screen.menus() else ""
 
     def ready(self) -> None:
+        for _ in range(15):  # az önce nota okurken açtığımız betik menüsü ~1 sn sonra kapanır; kullanıcınınki sanılmasın
+            if not self.screen.menus():
+                break
+            self.wait(0.2)
         if why := self.busy():
             raise DawBusy(why)
 
