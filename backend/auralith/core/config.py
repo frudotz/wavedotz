@@ -17,6 +17,8 @@ class ModelRef(Strict):
 
 
 class Models(Strict):
+    # Rolün modeli elle seçilmemişse işler giriş yapılmış sağlayıcılara dağıtılır; ses dinleme hep listener'dadır
+    auto_share: bool = True
     router: ModelRef = Field(default_factory=ModelRef)
     producer: ModelRef = Field(default_factory=ModelRef)
     mix_engineer: ModelRef = Field(default_factory=ModelRef)

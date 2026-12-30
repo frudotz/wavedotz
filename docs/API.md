@@ -57,7 +57,7 @@ Run      = {id, project_id, prompt, mode, status, base_revision, summary, error,
             budget:{max_calls,max_revisions,max_seconds}, calls_used,
             result_revision_id|null}
 Plan     = {id, run_id, base_revision, risk, needs_approval, proposal:Proposal, diff:[{op, target, before, after}]}
-Proposal = {summary, verdict:"liked"|"disliked"|"undo"|null, listen:{start_bar, seconds}|null, audition:[id], operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
+Proposal = {summary, verdict:"liked"|"disliked"|"undo"|null, listen:{start_bar, seconds, pattern:int|null}|null, audition:[id], operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
 Artifact  = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
 Config.ui = {producer_name:str, theme:"mor"|"mavi"|"kirmizi"|"yesil"|"sari"|"kontrast", open_with_fl:bool}
 ```
@@ -68,11 +68,12 @@ Run durumları: `queued, running, awaiting_approval, awaiting_human, done, faile
 
 Olay tipleri: `run.started, task.started, task.completed, plan.ready, approval.requested, approval.resolved,
 checkpoint.created, operation.applied, operation.failed, verify.completed, render.ready, analysis.ready,
-restore.completed, project.saved, file.ready, audio.capture, playback.waiting, memory.learned, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
+restore.completed, project.saved, file.ready, audio.capture, beat.heard, playback.waiting, memory.learned, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
 `operation.applied`: `op, target, before, after`. `operation.failed`: `op, target, message`. `plan.ready`: `plan_id, risk`.
 Ölçüm sorunları `analysis.metrics.problems` içindedir.
 `file.ready`: diziliş (`arrange_patterns`) içeren plan yeni bir .flp'ye yazıldı; açık proje değişmez, revizyon açılmaz.
 `audio.capture`: model şarkıyı duymak istedi (`Proposal.listen`); kayıt, ölçüm ve izin varsa dinleme aynı çalışmada, en çok bir kez yapılır. Kayıtta `metrics.kayıt` ve `metrics.dinleme` bulunur, seviye eşitlidir.
-`playback.waiting`: plan kanal ekliyor ama FL çalıyor ya da bir menüsü açık; engel kalkınca kendiliğinden uygulanır (en çok 10 dk beklenir).
+`playback.waiting`: plan kanal ekliyor ama FL çalıyor (haber verilip durdurulur) ya da bir menüsü açık; engel kalkınca kendiliğinden uygulanır (en çok 10 dk beklenir).
+`beat.heard`: sesi etkileyen değişikliğin eski ve yeni hâli karşılaştırmalı dinletildi (`ok`); uymuyorsa aynı çalışmada en çok 2 kez düzeltilir, karar zevke bağlıysa ya da hâlâ uymuyorsa kullanıcıya sorulur. Yazılan pattern ya da modelin o çalışmada dinlediği yer kullanılır; ikisi de yoksa dinletilmez. Düzeltme yalnız o çalışmanın yazdığı yerlere dokunuyorsa yeniden onay sorulmaz.
 `audition`: model, eklemeden önce kütüphaneden en çok 12 sesi duymak istedi. İzin varsa adsız kopyaları dinleyiciye gider (çalışma başına bir kez), yorumlar veri klasöründeki `sounds.json` içinde kalır; aynı ses yeniden gönderilmez.
 `data.message` varsa kullanıcıya gösterilecek kısa Türkçe metindir. `task.*` olaylarında `data.role`, `data.provider`.

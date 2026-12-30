@@ -26,6 +26,9 @@ def test_ogg_inside_wav_is_sent_without_the_container(tmp_path):
     assert ears.audio(f) == (OGG, ".ogg")
     f.write_bytes(riff(chunk(b"fmt ", b"g" * 18 + OGG + b"dolgu"), chunk(b"data", OGG)))
     assert ears.audio(f) == (OGG + OGG, ".ogg")
+    first = b"OggS\0\2" + OGG[6:]
+    f.write_bytes(riff(chunk(b"fmt ", b"g" * 18 + first), chunk(b"data", first + OGG)))
+    assert ears.audio(f) == (first + OGG, ".ogg")  # başlık iki kez gitmez
     pcm = riff(chunk(b"fmt ", b"\1" * 16), chunk(b"data", b"\0" * 8))
     f.write_bytes(pcm)
     assert ears.audio(f) == (pcm, ".wav") and f.read_bytes() == pcm
