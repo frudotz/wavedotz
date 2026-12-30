@@ -1,3 +1,4 @@
+import { applyTheme, themePicker } from "./theme.js";
 import { api, configTag } from "./api.js";
 import { CREDITS } from "./credits.js";
 import { btn, el, formatBytes, formatDuration, formatNumber, formatTime } from "./dom.js";
@@ -2224,6 +2225,38 @@ export function createSettingsController({
 
     const form = el("form", "settings-form");
     const draft = draftConfig;
+
+    // Identity & theme
+    draft.ui = draft.ui || { producer_name: "", theme: "mor" };
+    const uiCard = el("div", "card");
+    const nameWrap = el("label", "field-col");
+    const nameInput = el("input", "field-input");
+    nameInput.maxLength = 60;
+    nameInput.value = draft.ui.producer_name || "";
+    nameInput.disabled = saving;
+    nameInput.addEventListener("input", () => {
+      draft.ui.producer_name = nameInput.value.trim();
+    });
+    nameWrap.append(el("span", "field-label", "Prodüktör adı"), nameInput);
+    uiCard.append(
+      el("h3", "card-title", "Görünüm"),
+      nameWrap,
+      themePicker(draft.ui.theme, (id) => {
+        draft.ui.theme = id;
+        applyTheme(id);
+      }, saving),
+    );
+    const openWrap = el("label", "checkbox-row");
+    const openInput = el("input");
+    openInput.type = "checkbox";
+    openInput.checked = draft.ui.open_with_fl !== false;
+    openInput.disabled = saving;
+    openInput.addEventListener("change", () => {
+      draft.ui.open_with_fl = openInput.checked;
+    });
+    openWrap.append(openInput, el("span", "", "FL Studio açılınca sohbet balonunu göster"));
+    uiCard.append(openWrap);
+    form.append(uiCard);
 
     // 1. Budget
     const budgetCard = el("div", "card");

@@ -1,3 +1,5 @@
+import pytest
+
 from auralith.daw import bridge
 
 
@@ -16,3 +18,24 @@ def test_install_backs_up_and_remove_spares_edited_files(tmp_path):
     dst.write_text("yeni")
     bridge.remove(pairs)
     assert not dst.exists() and old.exists()
+
+
+def _cli(monkeypatch, enabled, running):
+    from fl_studio_mcp import cli
+    wrote = []
+    monkeypatch.setattr(cli, "ensure_loopmidi_port", lambda *_: "hazır")
+    monkeypatch.setattr(cli, "fl_is_running", lambda: running)
+    monkeypatch.setattr(cli, "enable_fl_controller", lambda port: wrote.append(port) or True)
+    monkeypatch.setattr(cli, "fl_midi_inputs", lambda: [
+        {"fl": "FL Studio 26", "port": cli.DEFAULT_MIDI_PORT, "Enabled": enabled, "ScriptFolder": "fLMCP Bridge"}])
+    return wrote
+
+
+def test_connect_writes_midi_settings_only_when_needed_and_fl_is_closed(monkeypatch):
+    pytest.importorskip("fl_studio_mcp")
+    wrote = _cli(monkeypatch, "1", False)
+    assert "zaten hazır" in bridge.connect()[1] and not wrote
+    wrote = _cli(monkeypatch, "0", True)
+    assert bridge.connect()[1].startswith("YAPILACAK") and not wrote
+    wrote = _cli(monkeypatch, "0", False)
+    assert "yapıldı" in bridge.connect()[1] and wrote
