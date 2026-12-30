@@ -304,8 +304,8 @@ class Engine:
             project, snap, text = ask()
             try:
                 proposal = prompts.parse(text)
-                if (proposal.operations or proposal.audition) and req.mode != Mode.READ_ONLY and \
-                        (why := self.gateway.no_file()):  # uzun plan ve onaydan önce söylenir
+                if ops.file_plan(proposal) and req.mode != Mode.READ_ONLY and \
+                        (why := self.gateway.no_file()):  # yalnız playlist dosyadan değişir; uzun plan ve onaydan önce söylenir
                     return self._finish(rid, S.AWAITING_HUMAN, why)
                 if proposal.listen and not heard:  # çalışma başına bir kez
                     heard = True

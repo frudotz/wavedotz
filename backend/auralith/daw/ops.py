@@ -139,6 +139,16 @@ def settle(state: Snapshot, op: Operation, expected: Snapshot, actual: Snapshot,
     return expected
 
 
+def project_name(s: Snapshot) -> str:
+    """FL'nin pencere başlığındaki ad; dosyası bulunsa da bulunmasa da aynıdır."""
+    return re.split(r"[\\/]", s.path)[-1].casefold() if s.path else s.title.casefold()
+
+
+def other_project(a: Snapshot, b: Snapshot) -> bool:
+    """İki okuma ayrı projelere mi ait. Dosya yolu yalnız ikisinde de biliniyorsa, yoksa pencere adı karşılaştırılır."""
+    return a.path != b.path if a.path and b.path else project_name(a) != project_name(b)
+
+
 def mismatches(expected: Any, actual: Any, path: str = "", exact: bool = False) -> list[str]:
     """Toleranslı karşılaştırma; `exact` yalnız okuma yuvarlamasını hoş görür. DAW'ın okuyamadığı notalar (None) karşılaştırılmaz."""
     if isinstance(expected, Snapshot):
