@@ -144,7 +144,7 @@ class Gateway:
             op.type in ("add_sample_channel", "load_instrument", "arrange_patterns") for op in plan.proposal.operations)
 
     def must_stop(self, plan: Plan) -> bool:
-        """Şarkı çalıyor ve plan kanal ekliyor ya da FL'yi yeniden açıyor."""
+        """Şarkı çalıyor ve plan kanal ekliyor ya da projeyi yeniden yüklüyor."""
         with self.lock:
             try:
                 return self._needs_quiet(plan) and self.daw.playing()
@@ -278,7 +278,7 @@ class Gateway:
             return Outcome("applied", rev, done, f"{done} işlem uygulandı ve doğrulandı.")
 
     def _arrange(self, plan: Plan, base: dict, state: Snapshot, emit) -> Outcome:
-        """Playlist yalnız dosyadan değişir: proje yedeklenir, kaydedilir, dosyası değiştirilir ve FL yeniden açılır."""
+        """Playlist yalnız dosyadan değişir: proje yedeklenir, kaydedilir, dosyası değiştirilir ve FL yeniden yükler."""
         pid, count = base["project_id"], len(plan.proposal.operations)
         _, diff, expected = ops.review(state, plan.proposal, Scope(), self.capabilities())
         keys = [f"{plan.id}:{n}" for n in range(count)]
@@ -294,7 +294,7 @@ class Gateway:
                     raise DawError("Playlist'te kaydedilmemiş değişikliğin vardı. Projeyi yedekleyip kaydettim; "
                                    "dizilişi yeniden iste ki o hâlini de hesaba katayım.")
             emit("checkpoint.created", revision=base["number"], message="Proje yedeklendi ve kaydedildi.")
-            emit("file.ready", message="Diziliş dosyaya yazılıyor; FL Studio kapanıp aynı projeyle yeniden açılacak.")
+            emit("file.ready", message="Diziliş dosyaya yazılıyor; FL Studio projeyi yeniden yükleyecek.")
             actual = self.daw.arrange(plan.proposal.operations, state)
         except DawDisconnected as e:
             for key in keys:
@@ -308,7 +308,7 @@ class Gateway:
         for key, d in zip(keys, diff):
             self.store.journal_end(key, "failed" if wrong else "applied", d["after"], error="; ".join(wrong[:3]))
         if wrong:
-            return self._roll_back(pid, base, actual, "Yeniden açılan proje beklenenden farklı: " + "; ".join(wrong[:3]), emit)
+            return self._roll_back(pid, base, actual, "Yeniden yüklenen proje beklenenden farklı: " + "; ".join(wrong[:3]), emit)
         for n, d in enumerate(diff):
             emit("operation.applied", position=n, **d)
         rev = self.store.add_revision(pid, actual, plan.proposal.summary[:200])
@@ -318,7 +318,7 @@ class Gateway:
             emit("verify.completed", revision=rev["number"], ok=True, message=f"Yeni hâlin yedeği alınamadı: {e}")
         else:
             emit("verify.completed", revision=rev["number"], ok=True, message="Sonuç geri okunarak doğrulandı.")
-        return Outcome("applied", rev, count, "Diziliş açık projede hazır; FL Studio projeyi yeniden açtı. "
+        return Outcome("applied", rev, count, "Diziliş açık projede hazır; FL Studio projeyi yeniden yükledi. "
                        "Beğenmezsen \"geri al\" yaz.")
 
     def capture(self, seconds: float, start_bar: int | None,
