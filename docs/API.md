@@ -57,7 +57,7 @@ Run      = {id, project_id, prompt, mode, status, base_revision, summary, error,
             budget:{max_calls,max_revisions,max_seconds}, calls_used,
             result_revision_id|null}
 Plan     = {id, run_id, base_revision, risk, needs_approval, proposal:Proposal, diff:[{op, target, before, after}]}
-Proposal = {summary, verdict:"liked"|"disliked"|null, listen:{start_bar, seconds}|null, operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
+Proposal = {summary, verdict:"liked"|"disliked"|"undo"|null, listen:{start_bar, seconds}|null, operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
 Artifact  = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
 Config.ui = {producer_name:str, theme:"mor"|"mavi"|"kirmizi"|"yesil"|"sari"|"kontrast", open_with_fl:bool}
 ```

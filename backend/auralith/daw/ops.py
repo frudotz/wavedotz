@@ -15,7 +15,7 @@ TOLERANCE = {"volume": 0.01, "volume_db": 0.15, "pan": 0.02, "tempo_bpm": 0.01,
 
 FX_SLOTS = 10
 MAX_CHANNELS = 16  # bir planda eklenen ses kanalı
-MAX_EFFECTS = 3  # bir planda; art arda açılan pluginler FL'yi ve bilgisayarı kilitleyebilir
+MAX_PLUGINS = 3  # bir planda; art arda açılan pluginler FL'yi ve bilgisayarı kilitleyebilir
 
 
 def file_plan(proposal: Proposal) -> bool:
@@ -51,12 +51,22 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
             raise Invalid(f"Mixer {op.track} kanalında boş efekt yuvası yok.")
         row.plugins.append(op.plugin)
         target, before, after = f"Mixer {row.index} ({row.name})", None, op.plugin
-    elif op.type == "add_sample_channel":
+    elif op.type == "set_plugin_param":
+        if op.track is not None:
+            row = _find(s.mixer, op.track, "Mixer kanalı")
+            if not any(shown_as(op.plugin, p) for p in row.plugins):
+                raise Invalid(f"Mixer {op.track} kanalında '{op.plugin}' takılı değil.")
+            target = f"Mixer {row.index} ({row.name}) / {op.plugin}"
+        else:
+            row = _find(s.channels, op.channel, "Kanal")
+            target = f"Kanal {row.index} ({row.name}) / {op.plugin}"
+        target, before, after = f"{target} / {op.param}", None, op.value
+    elif op.type in ("add_sample_channel", "load_instrument"):
         if op.channel != len(s.channels):
             raise Invalid(f"Yeni kanalın numarası {len(s.channels)} olmalı.")
         row = _find(s.mixer, op.mixer_track, "Mixer kanalı")
         s.channels.append(ChannelState(index=op.channel, name=op.name, volume=0.78125, mixer_track=op.mixer_track))
-        target, before, after = f"Kanal {op.channel} → Mixer {row.index}", None, f"{op.name}: {op.file or op.sample}"
+        target, before, after = f"Kanal {op.channel} → Mixer {row.index}", None, f"{op.name}: {op.plugin if op.type == 'load_instrument' else op.file or op.sample}"
     elif op.type == "arrange_patterns":
         busy: dict[int, int] = {}
         for c in sorted(op.clips, key=lambda c: (c.track, c.start_bar)):
@@ -89,6 +99,12 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
         target, before, after = f"{target} {row.index} ({row.name})", getattr(row, field), value
         setattr(row, field, value)
     return s, {"op": op.type, "target": target, "before": before, "after": after}
+
+
+def shown_as(asked: str, shown: str) -> bool:
+    """FL'deki ad, istenen adın bütün sözcüklerini içeriyor mu ("Pro-Q 3" -> "Pro-Q 3 (FabFilter)")."""
+    want, got = (set(re.findall(r"[^\W_]+", s.casefold())) for s in (asked, shown))
+    return bool(want) and want <= got
 
 
 def same_plugin(asked: str, shown: str, vendor: str = "") -> bool:
@@ -159,9 +175,9 @@ def check_scope(op: Operation, scope: Scope) -> None:
     limited = any(x is not None for x in (scope.channels, scope.mixer_tracks, scope.patterns))
     if op.type == "set_tempo" and limited:
         raise Forbidden("Tempo bütün projeyi etkiler; seçili alanın dışında.")
-    whole = op.type in ("add_sample_channel", *FILE_ONLY)
+    whole = op.type in ("add_sample_channel", "load_instrument", *FILE_ONLY)
     if whole and limited:
-        raise Forbidden("Ses ekleme ve diziliş bütün projeyi etkiler; seçili alanın dışında.")
+        raise Forbidden("Kanal ekleme ve diziliş bütün projeyi etkiler; seçili alanın dışında.")
     if (whole or op.type in ("create_pattern", "write_notes")) and not scope.allow_arrangement:
         raise Forbidden("Bu çalışmada aranje ve nota değişikliği kapalı.")
     # Yalnız mixer seçildiyse kanal ve pattern de kapsam dışıdır.
@@ -174,9 +190,7 @@ def check_scope(op: Operation, scope: Scope) -> None:
 
 
 def classify(snap: Snapshot, op: Operation) -> Risk:
-    if op.type == "load_effect":
-        return Risk.R3  # komutla kaldırılamıyor; her modda onay ister
-    if op.type in ("set_tempo", "route_channel", "add_sample_channel", *FILE_ONLY):
+    if op.type in ("set_tempo", "route_channel", "add_sample_channel", "load_effect", "load_instrument", *FILE_ONLY):
         return Risk.R2
     if getattr(op, "track", None) == 0:
         return Risk.R2
@@ -193,8 +207,8 @@ def classify(snap: Snapshot, op: Operation) -> Risk:
 def review(snap: Snapshot, proposal: Proposal, scope: Scope, caps: dict[str, Capability]
            ) -> tuple[Risk, list[dict], Snapshot]:
     """Bütün öneriyi sırayla doğrular. Tek işlem bile geçersizse öneri reddedilir."""
-    if sum(op.type == "load_effect" for op in proposal.operations) > MAX_EFFECTS:
-        raise Invalid(f"Tek seferde en çok {MAX_EFFECTS} efekt eklenebilir; en gerekli olanları seç.")
+    if sum(op.type in ("load_effect", "load_instrument") for op in proposal.operations) > MAX_PLUGINS:
+        raise Invalid(f"Tek seferde en çok {MAX_PLUGINS} plugin eklenebilir; en gerekli olanları seç.")
     if sum(op.type == "add_sample_channel" for op in proposal.operations) > MAX_CHANNELS:
         raise Invalid(f"Tek seferde en çok {MAX_CHANNELS} ses kanalı eklenebilir; en gerekli olanları seç.")
     other = {op.type for op in proposal.operations} - IN_FILE

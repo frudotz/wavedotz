@@ -287,3 +287,13 @@ def test_model_history_has_file_names_without_folders():
     said = "Hazır: C:\\Users\\Ad Soyad\\Müzik\\a (Auralith 1).flp\n\nAç."
     assert _names(said) == "Hazır: a (Auralith 1).flp\n\nAç."
     assert _names("bas/kick oranı 1/2") == "bas/kick oranı 1/2"
+
+
+def test_undo_by_message_returns_to_the_state_before_the_last_change(studio):
+    st = studio({"summary": "Hız", "operations": [{"type": "set_tempo", "bpm": 150}]},
+                {"summary": "Geri", "verdict": "undo", "operations": []},
+                {"summary": "Geri", "verdict": "undo", "operations": []})
+    st.decide(st.run("hızlandır"))
+    assert st.s.daw.state.tempo_bpm == 150
+    assert "geri alındı" in st.run("geri al")["summary"] and st.s.daw.state.tempo_bpm == 140
+    assert "bulamadım" in st.run("geri al")["summary"]

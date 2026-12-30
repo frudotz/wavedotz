@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from auralith.core.contracts import Budget, Mode, Proposal, RunRequest, Scope
-from auralith.core.errors import StaleRevision, Unavailable
+from auralith.core.errors import Conflict, Invalid, StaleRevision, Unavailable
 from auralith.daw.base import DawDisconnected, DawError
 from auralith.daw.flmcp import FlMcpDaw
 from auralith.daw.gateway import Gateway
@@ -26,6 +26,8 @@ class Bridge:
         self.asleep = False
         self.roll_open, self.stuck, self.roll_channel = False, False, 0
         self.shown_as = "Pro-Q 3 (FabFilter)"
+        self.log = []  # FL'nin geri alma geçmişi: yalnız yükleme ve kullanıcı düzenlemesi girer (26.2.3'te ölçüldü)
+        self.db = {}  # (mixer/kanal, yuva) -> kazanç
 
     def is_connected(self):
         return self.up and not self.asleep
@@ -45,6 +47,16 @@ class Bridge:
             return {"channels": [dict(c) for c in self.ch]}
         if action == "patterns.list":
             return {"patterns": [{"index": i, "name": n} for i, n in sorted(self.pats.items())]}
+        if action == "project.undoHistory":
+            return {"count": len(self.log), "last": 0}
+        if action == "plugins.name":
+            return {"name": self.ch[p["index"]].get("plugin", "?")}
+        if action == "plugins.params":
+            rows = [{"name": "Gain", "value_string": f"{self.db.get((p['index'], p['slot']), 0):.1f}dB"}, {"name": "Type"}]
+            return {"total": 2, "params": rows[p["offset"]:]}
+        if action == "plugins.getParam":
+            v = self.db.get((p["index"], p["slot"]), 0)
+            return {"value": (v + 18) / 36, "value_string": f"{v:.1f}dB"}
         if action == "patterns.select":
             self.selected = p["index"]
             return {}
@@ -57,9 +69,24 @@ class Bridge:
             self.tempo = p["bpm"]
         elif action == "patterns.rename":
             self.pats[p["index"]] = p["name"]
+            if not p["name"] and not any(n for (i, _), n in self.notes.items() if i == p["index"]):
+                del self.pats[p["index"]]
+        elif action == "project.undo":
+            if self.log:
+                self.log.pop()()
+        elif action == "plugins.setParam":
+            self.db[p["index"], p["slot"]] = p["value"] * 36 - 18
+            return {"value": p["value"], "value_string": f"{p['value'] * 36 - 18:.1f}dB"}
+        elif action == "plugins.setParamValue":
+            v = float(p["target"].split()[0])
+            if abs(v) > 18:
+                return {"value": 1, "verified": False, "clamped": True, "range": ["-18.0dB", "18.0dB"]}
+            self.db[p["index"], p["slot"]] = v
+            return {"value": (v + 18) / 36, "value_string": f"{v:.1f}dB", "verified": True}
         elif action == "mixer.loadEffect":
             slots = self.mx[p["track"]]["slots"]
             slots.append({"slot": len(slots), "name": self.shown_as})
+            self.log = [slots.pop]
             return {"ok": True, "loaded": [slots[-1]]}
         else:
             row = (self.ch[p["index"]] if area == "channels" else self.mx[p["track"]])
@@ -99,8 +126,9 @@ def fl(tmp_path):
     home.mkdir()
     store = Store(Database(home / "a.db"), home)
     b.on_save = lambda: flp.write_bytes(flp.read_bytes() + b"+")
-    yield b, Gateway(store, FlMcpDaw(flp, b, b.roll, lambda: "sarki.flp", lambda name: [],
-                                  roll_visible=lambda: b.roll_open)), flp
+    daw = FlMcpDaw(flp, b, b.roll, lambda: "sarki.flp", lambda name: [], roll_visible=lambda: b.roll_open)
+    daw.pause = 0
+    yield b, Gateway(store, daw), flp
     store.db.close()
 
 
@@ -194,14 +222,14 @@ def test_created_pattern_cannot_be_removed_so_human_is_told(fl):
     assert out.status == "needs_human" and "sarki.flp" in out.message
 
 
-def test_leftover_empty_pattern_is_named_after_rollback(fl):
+def test_new_pattern_is_removed_on_rollback(fl):
     b, gw, _ = fl
     real = b.call
     b.call = lambda action, **p: {"ok": False, "error": "x"} if action == "transport.setTempo" else real(action, **p)
     out = execute(gw, {"type": "create_pattern", "pattern": 2, "name": "Yeni"},
                   {"type": "write_notes", "pattern": 2, "channel": 1, "notes": NOTES["notes"]},
                   {"type": "set_tempo", "bpm": 150})
-    assert out.status == "needs_human" and "elle sil: boş pattern 2 (Yeni)" in out.message and not b.notes[(2, 1)]
+    assert out.status == "restored" and list(b.pats) == [1] and not b.notes[(2, 1)]
 
 
 def test_notes_reach_each_channel_of_the_pattern(fl):
@@ -231,6 +259,7 @@ def test_old_revision_is_prepared_as_a_new_file(fl):
     b, gw, flp = fl
     execute(gw, {"type": "set_tempo", "bpm": 150})
     first = gw.store.revision_no(gw.last_project, 1)
+    gw.daw._marks.clear()  # Auralith yeniden açıldı
     b.dirty = False
     flp.write_bytes(b"FLhd-v2")
     with pytest.raises(Unavailable, match="geri yükleme 1"):
@@ -316,6 +345,7 @@ def test_never_saved_revision_is_not_offered_as_a_file(fl):
     b, gw, flp = fl
     execute(gw, TEMPO)
     execute(gw, {"type": "set_tempo", "bpm": 155})
+    gw.daw._marks.clear()  # Auralith yeniden açıldı
     with pytest.raises(Unavailable, match="hiç kaydedilmemişti"):
         gw.restore(gw.store.revision_no(gw.last_project, 2)["id"])
 
@@ -438,7 +468,7 @@ def test_project_switch_between_read_and_import_writes_nothing(fl):
 
     def export(pattern, channel):
         out = real(pattern, channel)
-        if gw.daw._undo is not None and gw.daw._base:
+        if gw.daw._steps is not None and gw.daw._base:
             gw.daw.window_name = lambda: "baska.flp"
         return out
     gw.daw._export = export
@@ -491,12 +521,95 @@ def test_effect_is_loaded_and_read_back_under_fl_own_name(fx):
     assert out.status == "applied" and gw.daw.snapshot().mixer[1].plugins == [b.shown_as] and b.tempo == 150
 
 
-def test_failure_after_effect_tells_the_user_what_to_remove(fx):
+def test_effect_is_removed_when_a_later_operation_fails(fx):
     b, gw, _ = fx
     real = b.call
     b.call = lambda action, **p: {"ok": False, "error": "x"} if action == "transport.setTempo" else real(action, **p)
     out = planned(gw, EFFECT, TEMPO)()
-    assert out.status == "needs_human" and "elle kaldır" in out.message and b.shown_as in out.message
+    assert out.status == "restored" and not b.mx[1]["slots"]
+
+
+PARAM = {"type": "set_plugin_param", "track": 1, "plugin": "Pro-Q 3", "param": "gain", "value": "-3 dB"}
+
+
+def test_effect_is_added_and_tuned_later_then_both_are_undone(fx):
+    b, gw, _ = fx
+    assert planned(gw, EFFECT)().status == "applied"
+    project, _ = gw.sync()
+    p = Proposal.model_validate({"summary": "s", "operations": [PARAM]})
+    run = gw.store.add_run(project["id"], project["active_revision"], RunRequest(prompt="x"), Budget())
+    assert gw.plan(run["id"], project, p, Scope(), Mode.COLLABORATIVE).diff[0]["before"] == "0.0dB"
+    assert planned(gw, PARAM)().status == "applied" and b.db[(1, 0)] == -3
+    assert gw.daw.plugin_state() == {"mixer 1: Pro-Q 3 (FabFilter)": {"Gain": "-3.0dB"}}
+    gw.undo(project["id"], 2)
+    assert b.db[(1, 0)] == 0 and b.mx[1]["slots"]
+    gw.restore(gw.store.revision_no(project["id"], 1)["id"])
+    assert not b.mx[1]["slots"]
+
+
+def test_wrong_setting_is_refused_before_anything_changes(fx):
+    b, gw, _ = fx
+    assert planned(gw, EFFECT)().status == "applied"
+    with pytest.raises(Invalid, match="Yakın adlar: Gain"):
+        planned(gw, {**PARAM, "param": "Gainn"})
+    with pytest.raises(Invalid, match="takılı değil"):
+        planned(gw, {**PARAM, "track": 2})
+    out = planned(gw, {**PARAM, "value": "40 dB"})()
+    assert out.status == "restored" and "18.0dB" in out.details[0] and b.db[(1, 0)] == 0
+
+
+def test_settings_of_an_unknown_effect_wait_for_the_next_message(fx):
+    with pytest.raises(Invalid, match="sonraki mesajda"):
+        planned(fx[1], EFFECT, PARAM)
+
+
+def test_user_edit_after_the_effect_is_never_undone(fx):
+    b, gw, _ = fx
+    assert planned(gw, EFFECT)().status == "applied"
+    b.log.append(lambda: pytest.fail("kullanıcının düzenlemesi geri alındı"))
+    with pytest.raises(Unavailable, match="başka düzenlemeler"):
+        gw.restore(gw.store.revision_no(gw.last_project, 1)["id"])
+    assert b.mx[1]["slots"]
+
+
+def test_manual_change_blocks_undo(fl):
+    b, gw, _ = fl
+    execute(gw, TEMPO)
+    b.ch[0]["pan"] = 0.5
+    with pytest.raises(Conflict, match="elle"):
+        gw.undo(gw.last_project, 1)
+    assert b.tempo == 150
+
+
+class Loader:
+    def __init__(self, bridge):
+        self.b = bridge
+
+    def ready(self):
+        pass
+
+    def load(self, preset):
+        self.b.ch.append(dict(index=len(self.b.ch), name="auralithkanal", volume=.78125, pan=0.0, is_muted=False,
+                              fx_track=0, type=2, plugin=preset.decode()))
+        self.b.log = [self.b.ch.pop]
+
+
+SYNTH = {"type": "load_instrument", "channel": 2, "plugin": "3x Osc", "name": "Lead", "mixer_track": 3}
+
+
+def test_instrument_gets_its_own_channel_notes_and_is_undone(fl, tmp_path):
+    b, gw, _ = fl
+    preset = tmp_path / "3x Osc.fst"
+    preset.write_bytes(b"3x Osc")
+    gw.daw.find_effect, gw.daw.loader = lambda name, record: preset, Loader(b)
+    out = planned(gw, SYNTH, {**NOTES, "channel": 2})()
+    assert out.status == "applied", out
+    assert b.ch[2]["name"] == "Lead" and b.ch[2]["fx_track"] == 3 and b.notes[(1, 2)][0]["midi"] == 40
+    gw.undo(gw.last_project, 1)
+    assert len(b.ch) == 2 and b.notes[(1, 0)][0]["midi"] == 36
+    preset.write_bytes(b"Baska")
+    out = planned(gw, SYNTH)()
+    assert out.status == "restored" and len(b.ch) == 2 and "yerine 'Baska'" in out.details[0]
 
 
 def test_effect_missing_from_fl_database_changes_nothing(fx):

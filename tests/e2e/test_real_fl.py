@@ -107,7 +107,7 @@ def test_notes_reach_the_right_channel(gw):
 
 
 def test_load_effect_is_read_back(gw):
-    """Efekt komutla kaldırılamaz; deneme projesinde kalır."""
+    """Efekt eklenir, geri okunur ve FL'nin geri alma geçmişiyle kaldırılır."""
     from auralith.core.config import Config
     from auralith.library.catalog import Catalog
     library = Catalog(Config)
@@ -122,3 +122,5 @@ def test_load_effect_is_read_back(gw):
     after = next(m for m in gw.daw.snapshot().mixer if m.index == track.index)
     print("FL'deki ad:", after.plugins)
     assert len(after.plugins) == len(track.plugins) + 1
+    gw.undo(gw.last_project, gw.store.project(gw.last_project)["active_revision"] - 1)
+    assert not ops.mismatches(before, gw.daw.snapshot())
