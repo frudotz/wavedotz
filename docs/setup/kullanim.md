@@ -14,6 +14,8 @@ Her özellik sohbet mesajıyla kullanılır; ayrı özellik menüleri ya da dü�
 | Otonom | Uygular, render alır, ölçer. Yalnız render ve geri dönüş destekleniyorsa açılır (gerçek FL köprüsünde kapalıdır) |
 
 **Pencere ve sohbet balonu.** Kurulumda Windows Başlangıç klasörüne eklenen hafif bekçi (`auralith.watcher`) yalnız FL Studio penceresinin açılıp açılmadığına bakar, FL'ye dokunmaz. FL Studio açılınca ekranın sağ üstünde kristal sohbet balonu kendiliğinden gelir. İkona tıklamak sohbet panelini açar veya kapatır, sürüklemek yerini değiştirir ve konumu saklanır. FL Studio'ya tıkladığında ikon ve panel üstte kalır; başka bir programa geçtiğinde ikon gizlenir, panel arkaya iner. FL Studio kapanınca (panel açık değilse) kendiliğinden gelen ikon da kapanır.
+- Panelin başlık çubuğu yoktur: üst bölümünden tutup taşınır, sağ alt köşesinden boyutlandırılır, sağ üstteki çizgiyle gizlenir.
+- Üstteki noktalı dalga iş sürerken hareket eder, onay beklerken basamaklanır, FL bağlı değilken düzleşir. İsteğin altındaki küçük playlist adımları sırayla gösterir: üst satır yapan, orta satır dinleyen, alt satır FL Studio'ya yazılanlar. Tam liste **Ayrıntılar** altındadır.
 - O oturumda kapatmak için ikona sağ tıklayıp **İkonu kapat** seç (aynı FL oturumunda geri gelmez; Başlat menüsünden Auralith'i açınca gelir).
 - FL açılınca kendiliğinden gelmesini kalıcı kapatmak için **Ayarlar > Görünüm** altından **"FL Studio açılınca sohbet balonunu göster"** seçeneğini kapat ve kaydet.
 - Panel, Edge ya da Chrome'u ayrı ve boş bir profille kullanır; kişisel tarayıcı oturumuna dokunmaz. Tarayıcı sekmesinde açmak için: `auralith.exe --browser`.

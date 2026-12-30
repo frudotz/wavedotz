@@ -23,9 +23,10 @@ from .locking import lock
 LOCK, SHOW, PLACE = "widget.lock", "panel-goster", "pencere.json"
 FL_CLASS, BROWSER_CLASS = "TFruityLoopsMainForm", "Chrome_WidgetWin_1"
 SIZE, PANEL_W, PANEL_H = 48, 440, 760
+PAGE_CLASS, HIDE, ROUND = "Chrome_RenderWidgetHostHWND", "Auralith gizle", 14  # HIDE: frame.js'in yazdığı başlık
 ICONS = (48, 60, 72, 96, 120, 144)  # %100-%300 ölçek
 TOPMOST, NOTOPMOST = -1, -2
-NOSIZE, NOMOVE, NOACTIVATE = 1, 2, 0x10
+NOSIZE, NOMOVE, NOZORDER, NOACTIVATE = 1, 2, 4, 0x10
 
 
 def browser() -> Path | None:
@@ -75,6 +76,12 @@ class Windows:
         self.u.MonitorFromWindow.restype = wintypes.HANDLE
         self.u.MonitorFromPoint.restype = wintypes.HANDLE
         self.u.GetMonitorInfoW.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
+        self.u.FindWindowExW.restype = wintypes.HWND
+        self.u.FindWindowExW.argtypes = (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
+        self.u.SetWindowRgn.argtypes = (wintypes.HWND, wintypes.HANDLE, wintypes.BOOL)
+        self.g, self.dwm = ctypes.WinDLL("gdi32"), ctypes.WinDLL("dwmapi")
+        self.g.CreateRoundRectRgn.restype = wintypes.HANDLE
+        self.g.DeleteObject.argtypes = (wintypes.HANDLE,)
         self.scale = self.u.GetDpiForSystem() / 96
 
     def pid(self, hwnd) -> int:
@@ -110,6 +117,35 @@ class Windows:
         self.u.GetMonitorInfoW(m, ctypes.byref(i))
         return i.work.left, i.work.top, i.work.right, i.work.bottom
 
+    def rect(self, hwnd: int) -> tuple[int, int, int, int]:
+        r = wintypes.RECT()
+        self.u.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
+        return r.left, r.top, r.right, r.bottom
+
+    def page(self, hwnd: int) -> tuple[int, int, int, int] | None:
+        """Sayfanın pencere içindeki yeri: tarayıcının başlık çubuğu ve kenarları dışında kalan bölüm."""
+        child = self.u.FindWindowExW(hwnd, None, PAGE_CLASS, None)
+        outer, inner = self.rect(hwnd), self.rect(child) if child else (0, 0, 0, 0)
+        if inner[3] <= inner[1]:
+            return None
+        return inner[0] - outer[0], inner[1] - outer[1], inner[2] - outer[0], inner[3] - outer[1]
+
+    def cut(self, hwnd: int, box: tuple[int, int, int, int]) -> bool:
+        """Pencerenin yalnız verilen bölümü, yuvarlak köşeyle görünür."""
+        side = round(2 * ROUND * self.scale)
+        region = self.g.CreateRoundRectRgn(box[0], box[1], box[2] + 1, box[3] + 1, side, side)
+        if self.u.SetWindowRgn(hwnd, region, True):
+            for what, off in ((38, 1), (34, -2)):  # Windows 11'in cam arka planı ve kenar çizgisi kesilen bölümde görünmesin
+                self.dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), what, ctypes.byref(ctypes.c_int(off)), 4)
+            return True
+        self.g.DeleteObject(region)
+        return False
+
+    def title(self, hwnd: int) -> str:
+        text = ctypes.create_unicode_buffer(64)
+        self.u.GetWindowTextW(wintypes.HWND(hwnd), text, 64)
+        return text.value
+
     def topmost(self, hwnd: int) -> bool:
         return bool(self.u.GetWindowLongW(wintypes.HWND(hwnd), -20) & 8)
 
@@ -125,6 +161,7 @@ class Widget:
         self.panel: int | None = None
         self.shown = False
         self.front: bool | None = None
+        self.box: tuple[int, int, int, int] | None = None
         self.with_fl = not panel  # FL ile kendiliğinden geldi, FL ile gider
         # istenerek açıldıysa kullanıcı başka pencereye geçene kadar üstte
         self.hold = self.w.u.GetForegroundWindow() if panel else None
@@ -199,8 +236,8 @@ class Widget:
             self._drop()  # penceresi kapanmış tarayıcı yaşıyorsa yeni pencere ona devredilir ve bulunamaz
             if self.service:
                 return
-            self.panel, self.shown, self.opened = None, True, time.monotonic()
-            url = f"http://127.0.0.1:{int(self.link['port'])}/#t={self.link['token']}"
+            self.panel, self.box, self.shown, self.opened = None, None, True, time.monotonic()
+            url = f"http://127.0.0.1:{int(self.link['port'])}/#t={self.link['token']}&w=1"
             self.service = subprocess.Popen([
                 str(browser()), f"--app={url}", f"--user-data-dir={self.home / 'panel-profili'}", "--no-first-run",
                 "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-mode",
@@ -222,6 +259,22 @@ class Widget:
         self.w.order(self.panel, TOPMOST)
         self.w.u.SetForegroundWindow(self.panel)
         self.shown, self.front, self.hold = True, None, self.w.u.GetForegroundWindow()
+
+    def _frame(self) -> None:
+        """Panelin çerçevesini boyuna uydurur, sayfadaki gizle düğmesini dinler."""
+        if self.w.title(self.panel) == HIDE:
+            self.w.u.ShowWindow(self.panel, 0)
+            self.shown = False
+            return
+        box = self.w.page(self.panel)
+        if not box or box == self.box or not self.w.cut(self.panel, box):
+            return
+        if not self.box:  # ilk açılış: görünen bölüm, pencere için ayrılan yeri doldursun
+            left, top, right, bottom = self.w.rect(self.panel)
+            w, h = right - left, bottom - top
+            self.w.u.SetWindowPos(self.panel, None, left - box[0], top - box[1], w + w - (box[2] - box[0]),
+                                  h + h - (box[3] - box[1]), NOZORDER | NOACTIVATE)
+        self.box = box
 
     # --- döngü --------------------------------------------------------------------
     def _asked(self) -> bool:
@@ -254,6 +307,8 @@ class Widget:
             self.with_fl = False
             if not self.shown:
                 self.toggle()
+        if self.shown and self._alive():
+            self._frame()
         self._stack()
         if time.monotonic() - self.last_ping > 60 and self.w.fl():
             self.last_ping = time.monotonic()
