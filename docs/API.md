@@ -68,10 +68,11 @@ Run durumları: `queued, running, awaiting_approval, awaiting_human, done, faile
 
 Olay tipleri: `run.started, task.started, task.completed, plan.ready, approval.requested, approval.resolved,
 checkpoint.created, operation.applied, operation.failed, verify.completed, render.ready, analysis.ready,
-restore.completed, project.saved, file.ready, audio.capture, memory.learned, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
+restore.completed, project.saved, file.ready, audio.capture, playback.waiting, memory.learned, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
 `operation.applied`: `op, target, before, after`. `operation.failed`: `op, target, message`. `plan.ready`: `plan_id, risk`.
 Ölçüm sorunları `analysis.metrics.problems` içindedir.
 `file.ready`: diziliş (`arrange_patterns`) içeren plan yeni bir .flp'ye yazıldı; açık proje değişmez, revizyon açılmaz.
 `audio.capture`: model şarkıyı duymak istedi (`Proposal.listen`); kayıt, ölçüm ve izin varsa dinleme aynı çalışmada, en çok bir kez yapılır. Kayıtta `metrics.kayıt` ve `metrics.dinleme` bulunur, seviye eşitlidir.
+`playback.waiting`: plan kanal ekliyor ama FL çalıyor ya da bir menüsü açık; engel kalkınca kendiliğinden uygulanır (en çok 10 dk beklenir).
 `audition`: model, eklemeden önce kütüphaneden en çok 12 sesi duymak istedi. İzin varsa adsız kopyaları dinleyiciye gider (çalışma başına bir kez), yorumlar veri klasöründeki `sounds.json` içinde kalır; aynı ses yeniden gönderilmez.
 `data.message` varsa kullanıcıya gösterilecek kısa Türkçe metindir. `task.*` olaylarında `data.role`, `data.provider`.

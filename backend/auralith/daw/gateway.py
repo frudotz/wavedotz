@@ -12,7 +12,7 @@ from ..core.contracts import Mode, Plan, Proposal, Scope, Snapshot, Support, new
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision, Unavailable
 from ..storage.store import Store, snapshot_hash
 from . import ops
-from .base import DawAdapter, DawDirty, DawDisconnected, DawError
+from .base import DawAdapter, DawBusy, DawDirty, DawDisconnected, DawError
 
 
 @dataclass
@@ -139,6 +139,17 @@ class Gateway:
         self.store.set_checkpoint(revision["id"], art["id"])
         return self.store.revision(revision["id"])
 
+    def busy(self, plan: Plan) -> str:
+        """Kanal eklemeye engel (çalan şarkı, açık menü) varsa kullanıcıya söylenecek neden; yoksa boş."""
+        if not hasattr(self.daw, "busy") or ops.file_plan(plan.proposal) or not any(
+                op.type in ("add_sample_channel", "load_instrument") for op in plan.proposal.operations):
+            return ""
+        with self.lock:
+            try:
+                return self.daw.busy()
+            except DawError:
+                return ""  # uygulama adımı nedeni kendisi söyler
+
     def execute(self, plan: Plan, project_id: str, scope: Scope, mode: Mode, *, approved: bool,
                 cancelled: Callable[[], bool] = lambda: False,
                 emit: Callable[..., object] = lambda *a, **k: None) -> Outcome:
@@ -179,6 +190,8 @@ class Gateway:
             if hasattr(self.daw, "stage"):
                 try:
                     self.daw.stage(plan.proposal.operations)
+                except DawBusy:
+                    raise  # çağıran bekleyip aynı planı yeniden dener
                 except (DawError, OSError) as e:
                     raise Unavailable(f"Yeni kanallar hazırlanamadı, işlem yapılmadı. {e}") from e
 
