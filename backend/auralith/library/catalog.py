@@ -14,7 +14,7 @@ from pathlib import Path
 from ..core.config import Config
 from ..core.contracts import Proposal, Role, new_id
 from ..core.errors import Conflict, Invalid, NotFound, Unavailable
-from . import fl_paths, plugins, samples
+from . import ears, fl_paths, plugins, samples
 
 log = logging.getLogger("auralith")
 MAX_KIT_BYTES = 2_000_000_000
@@ -22,11 +22,13 @@ MAX_KIT_BYTES = 2_000_000_000
 
 class Catalog:
     def __init__(self, config: Callable[[], Config], *, default_root: Path | None = None,
-                 database: Path | None = None, kits: Path | None = None):
+                 database: Path | None = None, kits: Path | None = None,
+                 heard: Path | None = None):
         self.config = config
         self.default_root = default_root or fl_paths.default_sample_root()
         self.database = database or fl_paths.plugin_database()
         self.kits = kits or fl_paths.user_dir() / "Audio" / "Auralith"
+        self.heard = ears.Heard(heard)
         self._root: Path | None = None  # dizinin çıkarıldığı kök
         self._samples: dict[str, samples.Sample] = {}
         self._truncated = False
@@ -137,7 +139,7 @@ class Catalog:
             return None
 
     # --- model ---------------------------------------------------------------
-    def prompt(self, request: str, role: Role, seed: str) -> dict:
+    def prompt(self, request: str, role: Role, seed: str, liked: str = "") -> dict:
         """Modele giden özet: yalnız dosya adı ve son iki klasör; tam yol gönderilmez."""
         out: dict = {}
         for kind, key in (("effect", "efektler"), ("generator", "enstrümanlar")):
@@ -149,11 +151,37 @@ class Catalog:
                         rows.append(p.name)
             if table:
                 out[key] = table
-        found = self._current()[1]
+        root, found = self._current()
         if role == Role.PRODUCER and found:
-            out["sesler"] = {k: {s.id: "/".join(s.rel.split("/")[-3:]) for s in v}
-                             for k, v in samples.suggest(found, request, seed).items()}
+            out["sesler"] = {k: {s.id: self._line(root, s) for s in v}
+                             for k, v in samples.suggest(found, request, seed, liked=liked).items()}
         return out
+
+    def _line(self, root: Path, s: samples.Sample) -> str:
+        said = self.heard.get(s.id, root / s.rel)
+        return "/".join(s.rel.split("/")[-3:]) + (f" » {said}" if said else "")
+
+    def to_hear(self, ids: list[str], offered: dict) -> dict[str, Path]:
+        """Sunulan sesler arasından daha önce dinlenmemiş olanlar."""
+        known = {i for rows in offered.get("sesler", {}).values() for i in rows}
+        files = {}
+        for i in dict.fromkeys(ids):
+            try:
+                f = self.file(i) if i in known else None
+            except NotFound:
+                continue
+            if f and self.heard.get(i, f) is None:
+                files[i] = f
+        return files
+
+    def remember(self, said: dict[str, tuple[Path, str]], offered: dict) -> None:
+        """Duyulanı saklar ve bu çalışmanın listesine ekler."""
+        root, found = self._current()
+        self.heard.add({i: (ears.stamp(f), text) for i, (f, text) in said.items()})
+        for rows in offered.get("sesler", {}).values():
+            for i in rows:
+                if i in said and i in found and root:
+                    rows[i] = self._line(root, found[i])
 
     def check(self, proposal: Proposal, offered: dict) -> None:
         """Modelin andığı ses ve pluginler gerçekten var mı; adları kendi kaydımızla yazar."""

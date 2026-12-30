@@ -57,7 +57,7 @@ Run      = {id, project_id, prompt, mode, status, base_revision, summary, error,
             budget:{max_calls,max_revisions,max_seconds}, calls_used,
             result_revision_id|null}
 Plan     = {id, run_id, base_revision, risk, needs_approval, proposal:Proposal, diff:[{op, target, before, after}]}
-Proposal = {summary, verdict:"liked"|"disliked"|"undo"|null, listen:{start_bar, seconds}|null, operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
+Proposal = {summary, verdict:"liked"|"disliked"|"undo"|null, listen:{start_bar, seconds}|null, audition:[id], operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
 Artifact  = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
 Config.ui = {producer_name:str, theme:"mor"|"mavi"|"kirmizi"|"yesil"|"sari"|"kontrast", open_with_fl:bool}
 ```
@@ -73,4 +73,5 @@ restore.completed, project.saved, file.ready, audio.capture, memory.learned, man
 Ölçüm sorunları `analysis.metrics.problems` içindedir.
 `file.ready`: diziliş (`arrange_patterns`) içeren plan yeni bir .flp'ye yazıldı; açık proje değişmez, revizyon açılmaz.
 `audio.capture`: model şarkıyı duymak istedi (`Proposal.listen`); kayıt, ölçüm ve izin varsa dinleme aynı çalışmada, en çok bir kez yapılır. Kayıtta `metrics.kayıt` ve `metrics.dinleme` bulunur, seviye eşitlidir.
+`audition`: model, eklemeden önce kütüphaneden en çok 12 sesi duymak istedi. İzin varsa adsız kopyaları dinleyiciye gider (çalışma başına bir kez), yorumlar veri klasöründeki `sounds.json` içinde kalır; aynı ses yeniden gönderilmez.
 `data.message` varsa kullanıcıya gösterilecek kısa Türkçe metindir. `task.*` olaylarında `data.role`, `data.provider`.
