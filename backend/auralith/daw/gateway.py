@@ -12,12 +12,12 @@ from ..core.contracts import Mode, Plan, Proposal, Scope, Snapshot, Support, new
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision, Unavailable
 from ..storage.store import Store, snapshot_hash
 from . import ops
-from .base import DawAdapter, DawDisconnected, DawError
+from .base import DawAdapter, DawDirty, DawDisconnected, DawError
 
 
 @dataclass
 class Outcome:
-    status: str  # applied | cancelled | restored | needs_human
+    status: str  # applied | prepared | cancelled | restored | needs_human
     revision: dict | None = None
     applied: int = 0
     message: str = ""
@@ -63,7 +63,15 @@ class Gateway:
         snap = self.store.snapshot(project["active_revision_id"])
         risk, diff, _ = ops.review(snap, proposal, scope, self.capabilities())
         saved = None
-        if mode != Mode.READ_ONLY and any(self._hidden(snap, op) for op in proposal.operations):
+        if ops.file_plan(proposal):  # sorun onaydan önce ve model düzeltebilecekken görülsün
+            try:
+                with self.lock:
+                    self.daw.prepare(proposal.operations, snap, dry_run=True)
+            except (DawDirty, DawDisconnected, OSError) as e:
+                raise Unavailable(str(e)) from e
+            except DawError as e:
+                raise Invalid(str(e)) from e
+        elif mode != Mode.READ_ONLY and any(self._hidden(snap, op) for op in proposal.operations):
             saved = json.dumps(self._note_digests(snap, proposal.operations), sort_keys=True)
         return Plan(id=new_id("plan"), run_id=run_id, base_revision=project["active_revision"], risk=risk,
                     proposal=proposal, diff=diff, saved_state=saved, needs_approval=ops.needs_approval(risk, mode))
@@ -147,6 +155,8 @@ class Gateway:
                 raise Conflict("Bu plan daha önce çalıştırıldı.")
             if cancelled():
                 return Outcome("cancelled", message="Hiçbir işlem uygulanmadı.")
+            if ops.file_plan(plan.proposal):
+                return self._prepare(plan, base, state, emit)
             try:
                 base = self._checkpoint(project_id, base)
             except (AuralithError, DawError, OSError) as e:
@@ -219,6 +229,41 @@ class Gateway:
                 return Outcome("cancelled", rev, done,
                                f"Durduruldu. {done}/{len(plan.proposal.operations)} işlem uygulanmıştı ve duruyor.")
             return Outcome("applied", rev, done, f"{done} işlem uygulandı ve doğrulandı.")
+
+    def _prepare(self, plan: Plan, base: dict, state: Snapshot, emit) -> Outcome:
+        """Açık projeye dokunmaz; değişiklikler yeni bir dosyadadır, revizyon açılmaz."""
+        keys = [f"{plan.id}:{n}" for n in range(len(plan.proposal.operations))]
+        for n, key in enumerate(keys):
+            self.store.journal(key, plan, n, None)
+        try:
+            path = self.daw.prepare(plan.proposal.operations, state)
+        except (AuralithError, DawError, OSError) as e:
+            for key in keys:
+                self.store.journal_end(key, "failed", error=str(e))
+            raise Unavailable(f"Yeni proje dosyası hazırlanamadı; açık projen değişmedi. {e}") from e
+        for key in keys:
+            self.store.journal_end(key, "applied", path.name)
+        emit("file.ready", message=f"Yeni proje dosyası hazır: {path.name}")
+        return Outcome("prepared", base, len(keys), f"Yeni proje dosyası hazır: {path}\n\nFL Studio'da File > Open ile "
+                       "aç. Açık projen ve dosyası değişmedi.")
+
+    def capture(self, seconds: float, start_bar: int | None) -> tuple[dict, Path, float]:
+        """Açık projenin sesini kaydeder: (proje, WAV, başladığı ölçü)."""
+        with self.lock:
+            if self.capabilities()["audio.capture"].support not in (Support.SUPPORTED, Support.PARTIAL):
+                raise Unavailable("Bu FL bağlantısı ses kaydedemiyor. FL Studio'da WAV olarak dışa aktar.")
+            project, _ = self.sync()
+            folder = self.store.artifact_folder(project["id"]) / project["active_revision_id"]
+            folder.mkdir(exist_ok=True)
+            path = folder / f"{new_id('kayit')}.wav"
+            try:
+                return project, path, self.daw.capture(path, seconds, start_bar)
+            except DawError as e:
+                raise Unavailable(str(e)) from e
+
+    def layout(self) -> dict | None:
+        with self.lock:
+            return self.daw.layout()
 
     def _roll_back(self, pid: str, base: dict, seen: Snapshot, why: str, emit) -> Outcome:
         path = self.store.artifact_path(base["flp_artifact_id"])

@@ -1527,6 +1527,10 @@ pre {
   border-top: 1px solid var(--line);
 }
 
+.listen-text {
+  white-space: pre-line;
+}
+
 /* --- Composer --- */
 .composer {
   margin: 6px 10px 10px;
