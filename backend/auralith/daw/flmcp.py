@@ -354,7 +354,7 @@ class FlMcpDaw:
 
     def _write_notes(self, pattern: int, channel: int, notes: list[Note], expect: str | None) -> str:
         return self._replace(pattern, channel, [{"midi": n.pitch, "time_quarters": n.start_beat, "velocity": n.velocity,
-                                          "duration_quarters": n.length_beat} for n in notes], expect)
+                                          "duration_quarters": n.length_beat, "slide": n.slide} for n in notes], expect)
 
     def _export(self, pattern: int, channel: int) -> list[dict]:
         return self._roll(pattern, channel, [{"action": "export_only"}])
