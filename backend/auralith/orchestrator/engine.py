@@ -36,9 +36,10 @@ class BudgetExceeded(Exception):
 class Engine:
     def __init__(self, store: Store, gateway: Gateway, providers: dict[str, Provider],
                  config: Callable[[], Config], memory: Callable[[str], list[MemoryHit]] = lambda q: [],
-                 library: Catalog | None = None):
+                 library: Catalog | None = None,
+                 learn: Callable[[dict, str, str], str | None] = lambda last, verdict, said: None):
         self.store, self.gateway, self.providers = store, gateway, providers
-        self.config, self.memory, self.library = config, memory, library
+        self.config, self.memory, self.library, self.learn = config, memory, library, learn
         self.cancels: dict[str, threading.Event] = {}  # çalışma bitene kadar aynı nesne
         self.lock = threading.RLock()  # durum geçişi ile iptal kararı birlikte
         self.retry_wait = 2.0
@@ -184,11 +185,12 @@ class Engine:
                  # hata metinleri yerel dosya yolu içerebilir; modele yalnız sonuç türü gider
                  "sonuç": r["summary"][:400] if r["status"] == S.DONE else OUTCOME.get(r["status"], "")} for r in reversed(rows)]
 
-    def _last_applied(self, run: dict) -> bool:
-        """Beğeni ancak bir önceki çalışma projeyi değiştirdiyse kaydetme sayılır."""
+    def _last_applied(self, run: dict) -> dict | None:
+        """Yorum ancak bir önceki çalışma projeyi değiştirdiyse o değişikliğe aittir."""
         last = next((r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]), None)
-        return bool(last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"]
-                    and not ops.file_plan(Plan.model_validate(last["plan"]).proposal))
+        done = last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"] \
+            and not ops.file_plan(Plan.model_validate(last["plan"]).proposal)
+        return last if done else None
 
     def _think(self, run: dict, feedback: str = "", metrics: dict | None = None,
                deadline: float | None = None) -> None:
@@ -247,7 +249,12 @@ class Engine:
                                "İkinci görüş üzerine plan değişti, düzeltmeyi kontrol et: ") + x for x in asked])
         if self.cancels[rid].is_set():
             raise ProviderCancelled("Durduruldu.")
-        if plan.proposal.verdict == "liked" and req.mode != Mode.READ_ONLY and self._last_applied(run):
+        judged = self._last_applied(run) if plan.proposal.verdict else None
+        if judged:
+            learned = self.learn(judged, plan.proposal.verdict, req.prompt)
+            if learned:
+                self.store.emit(rid, "memory.learned", message=learned)
+        if judged and plan.proposal.verdict == "liked" and req.mode != Mode.READ_ONLY:
             try:
                 said = self.gateway.save(run["project_id"])
             except AuralithError as e:
