@@ -1,6 +1,7 @@
 """Bileşenleri bağlar. Kural burada değil, ilgili modüldedir."""
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import re
@@ -29,7 +30,7 @@ from .memory.index import Index, normalize
 from .memory import evaluations, projects, starter
 from .memory.preferences import Preferences
 from .memory.vault import Vault
-from .orchestrator.engine import Engine
+from .orchestrator.engine import Engine, told_path
 from .providers.base import Provider
 from .providers.cli import cli_providers
 from .storage import maintenance
@@ -252,6 +253,8 @@ class Services:
     def _command(self, run: dict, action: str) -> str:
         if action == "scan":
             return self._scan_projects(wait=True)
+        if action == "path":
+            return self._point_to(Path(told_path(run["prompt"])))
         last = next((r for r in self.store.runs(run["project_id"])
                      if r["id"] != run["id"] and r["plan"] and r["end_at"]), None)
         if action == "ask":
@@ -277,6 +280,28 @@ class Services:
         message = "Yorumunu aday tercih olarak kaydettim."
         self.store.emit(run["id"], "memory.learned", message=message)
         return message
+
+    def _point_to(self, told: Path) -> str:
+        """Kullanıcı açık projenin yerini yazdı. Dosya ancak içeriği açık projeye uyuyorsa kabul edilir."""
+        name = getattr(self.daw, "window_name", lambda: None)()
+        if not name or not hasattr(self.daw, "project_file"):
+            return "FL Studio'da açık ve kaydedilmiş bir proje göremiyorum."
+        try:
+            hits = [f for f in (told, told / name, told.with_name(told.name + ".flp"), *told.glob(f"*/{glob.escape(name)}"))
+                    if f.name.casefold() == name.casefold() and f.is_file()]
+        except OSError:
+            hits = []
+        if not hits:
+            return f"Orada açık projenin dosyasını ({name}) bulamadım. Klasörün tam yolunu yaz."
+        old = self.config
+        for f in hits:
+            self.set_config(old.model_copy(update={"daw": old.daw.model_copy(update={"project_file": f})}))
+            project, _ = self.gateway.sync()
+            found = self.store.snapshot(project["active_revision_id"]).path
+            if found and os.path.normcase(found) == os.path.normcase(f):
+                return "Projenin dosyasını buldum. Önceki isteğini sürdürmek için “devam” yaz."
+        self.set_config(old)
+        return f"Oradaki {name}, FL Studio'da açık olan projeyle aynı görünmüyor. Projeyi Ctrl+S ile kaydedip yeniden yaz."
 
     def _comment(self, last: dict, said: str) -> None:
         try:

@@ -6,7 +6,7 @@ Günlük: `%LOCALAPPDATA%\Auralith\auralith.log`
 |---|---|
 | FL bağlantısı koptu | Yazma durur, yarım çalışma kendiliğinden sürmez. `auralith --bridge check` çalıştır, projeyi panelden yeniden oku. "Sonucu bilinmiyor" denen işlemi FL'de elle kontrol et |
 | "Açık proje doğrulanamadı" | Tek FL Studio penceresi bırak, projeyi kaydet |
-| "Dosyası bulunamadı" | Projeyi kaydet. Aynı adda birden çok proje varsa Ayarlar'dan dosyayı seç |
+| "Dosyası belirlenemedi" | Projeyi Ctrl+S ile kaydet, sonra sohbete klasörünü yaz: `proje yolu D:\Müzik\Projem` |
 | "Kendiliğinden geri alınamadı" | Mesajdaki sağlam kopyayı FL'de aç. Açık projeyi üzerine kaydetme |
 | Render tamamlanmadı | Eksik dosya `.partial` adıyla durur. Disk yerini ve dışa aktarma ayarını kontrol et |
 | Model yanıt vermiyor, kota doldu | Bir kez yeniden denenir. Yedek model ayarlı değilse durur; Ayarlar'dan başka model seç |

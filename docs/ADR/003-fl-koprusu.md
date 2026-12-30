@@ -9,7 +9,7 @@ Durum: kabul, 2026-12-30. FL Studio 26.2.3 ile `tests/e2e/test_real_fl.py` geçt
 **İnceleme sonrası değişenler.**
 - Nota geri alma artık pan, renk, slide, porta, release, filtre ve pitch değerlerini de korur.
 - Birden çok FL penceresi açıksa veya proje değiştiyse yazma durur.
-- Aynı adda birden çok proje dosyası varsa seçim kullanıcıya bırakılır.
+- FL yalnız proje adını bildirir. Aynı adlı dosyalardan kanal adları ve temposu canlı projeye uyan seçilir; tek aday bile uymuyorsa kabul edilmez. Birden çok dosya uyuyorsa kullanıcı yolunu sohbete yazar.
 - Betikler kendi kurucumuzla, yedek alınarak kopyalanır.
 
 **Sınırlar.** FL API'si açık projede playlist'e klip koymayı, FL açıkken render almayı ve proje açmayı desteklemez. Kontrol noktası, kaydedilmiş `.flp` dosyasının kopyasıdır. Eski bir revizyona dönmek için kopya proje dosyasının yerine konur ve FL yeniden açılır. Render alınamadığı için otonom mod gerçek FL'de kapalıdır.
@@ -19,7 +19,7 @@ Durum: kabul, 2026-12-30. FL Studio 26.2.3 ile `tests/e2e/test_real_fl.py` geçt
 **Canlı bulgular (26.2.3).**
 - FL, betiği boşta çalıştırmayabilir. Bağlantı, kalp atışı eskiyse MIDI ile uyandırılarak denetlenir.
 - Notaları yalnız okumak bile projeyi "kaydedilmemiş" yapar. Bu yüzden plan aşamasında nota okunmaz; planın dayandığı kaydedilmiş dosyanın izi (tarih ve boyut) saklanır, notalar kontrol noktasından sonra okunur.
-- FL son projeler listesini kapanırken yazar. Yeni kaydedilen projenin yolu Ayarlar'dan verilmelidir.
+- FL son projeler listesini kapanırken yazar. Yeni kaydedilen proje, son üç projenin klasörlerinde iki düzey aranır; bulunamazsa yolu sohbete yazılır ("proje yolu D:\Müzik\Projem").
 - Açık projede kanala sample ya da enstrüman yükleyen bir API yoktur.
 - FL, vuruş şiddetini kaydederken 1/128 adıma yuvarlar. Yazılan ve okunan notalar bu payla, kalan alanlar birebir karşılaştırılır; fark varsa nota geri alınmaz ve kullanıcıya bırakılır.
 - Piyano rulosu açıkken seçilen kanala geçmez; nota betiği eski kanalı okur ve oraya yazardı. Her nota işleminden önce pencere kapatılır, kapandığı doğrulanır ve hedef kanalla yeniden açılır. Kapanmazsa yazılmaz.

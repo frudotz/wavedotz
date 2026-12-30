@@ -28,6 +28,12 @@ def _inspect(path: Path) -> dict[str, Any]:
     return info
 
 
+def look(path: Path) -> tuple[list[str], float]:
+    """Dosyayı canlı projeyle karşılaştırmak için: kanal adları ve tempo."""
+    info = _inspect(path)
+    return [c.get("name") or "" for c in info["channels"]], float(info["tempo"] or 0)
+
+
 def _bar(info: dict) -> int:
     sig = info.get("time_signature") or {}
     num, den = (sig.get("numerator") or 4, sig.get("denominator") or 4) if isinstance(sig, dict) else sig[:2]
