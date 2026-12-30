@@ -3,6 +3,8 @@ name = "auralith"
 dynamic = ["version"]
 description = "FL Studio için yerel, geri alınabilir ve ölçülebilir AI prodüksiyon asistanı"
 readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.14"
 dependencies = [
   "fastapi",

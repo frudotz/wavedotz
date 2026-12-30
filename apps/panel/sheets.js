@@ -1,3 +1,4 @@
+import { consentFields } from "./consent.js";
 import { applyTheme, themePicker } from "./theme.js";
 import { api, configTag } from "./api.js";
 import { CREDITS } from "./credits.js";
@@ -2446,22 +2447,7 @@ export function createSettingsController({
       el("span", "dim small", "Dışa aktarılan WAV dosyalarının okunmasına izin verilen klasörler."),
     );
 
-    const cloudWrap = el("label", "checkbox-row");
-    const cloudInput = el("input");
-    cloudInput.type = "checkbox";
-    cloudInput.checked = Boolean(draft.privacy.cloud_audio);
-    cloudInput.disabled = saving;
-    cloudInput.addEventListener("change", () => {
-      draft.privacy.cloud_audio = cloudInput.checked;
-    });
-    cloudWrap.append(cloudInput, el("span", "", "Şarkıyı dinlemesini isteyince kısa kaydı yapay zekâya (Google) gönder"));
-
-    const explain = el(
-      "p",
-      "dim small",
-      "Bu kapalıyken ses gönderilmez, kayıt yalnız bilgisayarında ölçülür. Modele isteğin, proje özeti, yerel ölçümler ve ilgili notlar gider.",
-    );
-    privacyCard.append(rootsWrap, cloudWrap, explain);
+    privacyCard.append(consentFields(draft.privacy, { disabled: saving }), rootsWrap);
     form.append(privacyCard);
 
     // Submit

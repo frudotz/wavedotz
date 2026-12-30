@@ -21,7 +21,7 @@ def test_only_a_message_about_the_place_is_a_path(said, path):
 def test_missing_file_matters_only_for_the_playlist(studio):
     st = studio(PLAN)
     st.s.daw.no_file = lambda: "Dosya belirlenemedi."
-    assert st.run("tempoyu 150 yap")["status"] == "awaiting_approval"
+    assert st.run("tempoyu 150 yap")["status"] == "done"
     st = studio(CLIPS)
     st.s.daw.no_file = lambda: "Dosya belirlenemedi."
     run = st.run("patternleri diz")

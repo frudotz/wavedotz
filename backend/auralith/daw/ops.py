@@ -243,9 +243,10 @@ def review(snap: Snapshot, proposal: Proposal, scope: Scope, caps: dict[str, Cap
     return risk, diff, state
 
 
-def needs_approval(risk: Risk, mode: Mode) -> bool:
+def needs_approval(risk: Risk, mode: Mode, undoable: bool = False) -> bool:
+    """`undoable`: değişiklik geri alınabiliyor; Copilot dışındaki modlarda sorulmaz."""
     if risk == Risk.R0:
         return False
-    if mode == Mode.AUTONOMOUS:
+    if mode == Mode.AUTONOMOUS or undoable and mode == Mode.COLLABORATIVE:
         return risk > Risk.R2
     return risk > Risk.R1

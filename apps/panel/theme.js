@@ -1,3 +1,4 @@
+import { anyConsent, answered, consentFields } from "./consent.js";
 import { btn, el } from "./dom.js";
 
 export const THEMES = [
@@ -62,6 +63,7 @@ export function themePicker(current, onPick, disabled = false) {
 
 export function renderWelcome(section, { config, onSave, onSkip }) {
   let theme = config.ui?.theme || "mor";
+  const privacy = { ...config.privacy };
   const form = el("form", "welcome-card");
   const title = el("h2", "gradient-text", "Hoş geldin");
   title.id = "welcomeTitle";
@@ -69,6 +71,7 @@ export function renderWelcome(section, { config, onSave, onSkip }) {
   const input = el("input", "field-input");
   input.required = true;
   input.maxLength = 60;
+  input.value = config.ui?.producer_name || "";
   input.autocomplete = "nickname";
   field.append(el("span", "field-label", "Prodüktör adın ne?"), input);
   const error = el("p", "warn-text small");
@@ -83,7 +86,8 @@ export function renderWelcome(section, { config, onSave, onSkip }) {
       theme = id;
       applyTheme(id);
     }),
-    el("p", "dim small", "Adın ve zevkin bilgisayarındaki Obsidian notlarında tutulur. Asistan seni tanımak için bunları seçtiğin yapay zekâya gösterir."),
+    consentFields(privacy),
+    el("p", "dim small", "Adın ve zevkin bilgisayarındaki Obsidian notlarında tutulur; asistan bunları yalnız izin verdiğin yapay zekâya gösterir."),
     error,
     row,
   );
@@ -91,9 +95,13 @@ export function renderWelcome(section, { config, onSave, onSkip }) {
     ev.preventDefault();
     const name = input.value.trim();
     if (!name) return;
+    if (!anyConsent(privacy)) {
+      error.textContent = "Çalışabilmem için en az bir yapay zekâya izin ver.";
+      return;
+    }
     save.disabled = true;
     try {
-      await onSave({ producer_name: name, theme });
+      await onSave({ producer_name: name, theme }, answered(privacy));
     } catch (err) {
       error.textContent = err.message || "Kaydedilemedi.";
       save.disabled = false;
@@ -101,5 +109,5 @@ export function renderWelcome(section, { config, onSave, onSkip }) {
   });
   section.replaceChildren(form);
   if (!section.open) section.showModal();
-  input.focus();
+  (input.value ? form.querySelector("input[type=checkbox]") : input).focus();
 }

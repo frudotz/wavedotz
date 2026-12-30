@@ -59,8 +59,11 @@ Run      = {id, project_id, prompt, mode, status, base_revision, summary, error,
 Plan     = {id, run_id, base_revision, risk, needs_approval, proposal:Proposal, diff:[{op, target, before, after}]}
 Proposal = {summary, verdict:"liked"|"disliked"|"undo"|null, listen:{start_bar, seconds, pattern:int|null}|null, audition:[id], operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
 Artifact  = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
+Config.privacy = {consents:{agy|codex|claude: bool}, cloud_audio:bool, error_reports:bool, allowed_asset_roots:[path]}
 Config.ui = {producer_name:str, theme:"mor"|"mavi"|"kirmizi"|"yesil"|"sari"|"kontrast", open_with_fl:bool}
 ```
+
+`Config.privacy.consents`: izin yazılı olmayan ya da `false` olan sağlayıcı çağrılmaz; hiç izin yoksa `POST /v1/runs` 403 döner ve panel ilk açılışta sorar.
 
 `Config.ui`: `producer_name` (en çok 60 karakter; boşsa panel ilk açılışta sorar, değişince `00-Identity/Produktor.md` güncellenir), `theme` (varsayılan `"mor"`), `open_with_fl` (varsayılan `true`; FL Studio açılınca sohbet balonunun gelmesi).
 
@@ -78,14 +81,16 @@ Run durumları: `queued, running, awaiting_approval, awaiting_human, done, faile
 
 Olay tipleri: `run.started, task.started, task.completed, plan.ready, approval.requested, approval.resolved,
 checkpoint.created, operation.applied, operation.failed, verify.completed, render.ready, analysis.ready,
-restore.completed, project.saved, project.undone, file.ready, audio.capture, audio.heard, beat.heard, playback.waiting, memory.learned, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
+restore.completed, project.saved, project.undone, file.ready, audio.capture, audio.heard, beat.heard, playback.waiting, memory.learned, diagnosis.ready, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
 `operation.applied`: `op, target, before, after`. `operation.failed`: `op, target, message`. `plan.ready`: `plan_id, risk`.
 Ölçüm sorunları `analysis.metrics.problems` içindedir.
-`file.ready`: diziliş (`arrange_patterns`) onaylandı; proje yedeklenip kaydedildi, dosyası değiştiriliyor ve FL projeyi yeniden yüklüyor. Sonuç geri okunur, yeni revizyon açılır. `arrange_patterns.keep=true` mevcut klipleri korur, yalnız ekler.
+`file.ready`: diziliş (`arrange_patterns`) başlıyor; proje yedeklenip kaydedildi, dosyası değiştiriliyor ve FL projeyi yeniden yüklüyor. Sonuç geri okunur, yeni revizyon açılır. `arrange_patterns.keep=true` mevcut klipleri korur, yalnız ekler.
 `audio.capture`: model şarkıyı duymak istedi (`Proposal.listen`); kayıt, ölçüm ve izin varsa dinleme aynı çalışmada, en çok bir kez yapılır. Kayıtta `metrics.kayıt` ve `metrics.dinleme` bulunur, seviye eşitlidir.
 `playback.waiting`: plan kanal ekliyor ama FL çalıyor (haber verilip durdurulur) ya da bir menüsü açık; engel kalkınca kendiliğinden uygulanır (en çok 10 dk beklenir).
 `audio.heard` ve `beat.heard` olaylarının `comment` alanı dinleme yorumudur. `project.undone` geri alma sonucunu bildirir.
 `beat.heard.takes`: dinletilen kayıtlar, `{new:{id,peaks}, old?:{id,peaks}}`; `id` ile `/v1/artifacts/{id}/audio` çalınır. Projede son 20 kayıt tutulur, eskisi 404 döner; kayıt saklanamadıysa boştur.
-`beat.heard`: sesi etkileyen değişikliğin eski ve yeni hâli karşılaştırmalı dinletildi (`ok`); uymuyorsa aynı çalışmada en çok 2 kez düzeltilir, karar zevke bağlıysa ya da hâlâ uymuyorsa kullanıcıya sorulur. Yazılan pattern ya da modelin o çalışmada dinlediği yer kullanılır; ikisi de yoksa dinletilmez. Düzeltme yalnız o çalışmanın yazdığı yerlere dokunuyorsa yeniden onay sorulmaz.
+`beat.heard`: sesi etkileyen değişikliğin eski ve yeni hâli karşılaştırmalı dinletildi (`ok`); uymuyorsa aynı çalışmada en çok 2 kez düzeltilir, karar zevke bağlıysa ya da hâlâ uymuyorsa kullanıcıya sorulur. Yazılan pattern ya da modelin o çalışmada dinlediği yer kullanılır; ikisi de yoksa dinletilmez. Copilot modunda düzeltme yalnız o çalışmanın yazdığı yerlere dokunuyorsa yeniden onay sorulmaz. Dinleyebilen izinli model yoksa sıradaki model yerel ölçümden karar verir (`task.*` rolü yine `listener`); `rhythm` rolü notaları aynı anda denetler.
+`diagnosis.ready`: hatanın nedeni ve çözümü, bitiş olayından hemen önce. `solved`: önceki sorun giderildi. `url` varsa GitHub kaydı ya da doldurulmuş `issues/new` bağlantısıdır.
+`needs_approval`: `collaborative` modda FL bağlantısı geri almayı destekliyorsa R2 için `false`; `copilot` modunda R2 ve üstü `true`.
 `audition`: model, eklemeden önce kütüphaneden en çok 12 sesi duymak istedi. İzin varsa adsız kopyaları dinleyiciye gider (çalışma başına bir kez), yorumlar veri klasöründeki `sounds.json` içinde kalır; aynı ses yeniden gönderilmez.
 `data.message` varsa kullanıcıya gösterilecek kısa Türkçe metindir. `task.*` olaylarında `data.role`, `data.provider`.

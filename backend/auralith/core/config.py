@@ -17,7 +17,7 @@ class ModelRef(Strict):
 
 
 class Models(Strict):
-    # Rolün modeli elle seçilmemişse işler giriş yapılmış sağlayıcılara dağıtılır; ses dinleme hep listener'dadır
+    # Rolün modeli elle seçilmemişse işler giriş yapılmış sağlayıcılara dağıtılır; ses dinleme önce listener'dadır
     auto_share: bool = True
     router: ModelRef = Field(default_factory=ModelRef)
     producer: ModelRef = Field(default_factory=ModelRef)
@@ -38,7 +38,10 @@ class Execution(Strict):
 
 
 class Privacy(Strict):
+    # Sağlayıcı -> verinin (istek, proje özeti, notlar) ona gönderilmesine izin. Yazılı olmayan sağlayıcı kullanılmaz.
+    consents: dict[str, bool] = Field(default_factory=dict, max_length=20)
     cloud_audio: bool = False
+    error_reports: bool = False  # temizlenmiş hata analizi GitHub'a kendiliğinden gönderilsin
     allowed_asset_roots: list[Path] = Field(default_factory=list)
 
 

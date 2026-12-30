@@ -45,6 +45,8 @@ class Role(StrEnum):
     MIX = "mix_engineer"
     CRITIC = "critic"
     CURATOR = "curator"
+    RHYTHM = "rhythm"
+    DIAGNOSIS = "diagnosis"
 
 
 class RunStatus(StrEnum):

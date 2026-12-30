@@ -5,17 +5,18 @@
   <img src="assets/logo.svg" width="360" alt="Auralith logosu: içinden ses dalgası geçen mor kristal">
 </picture>
 
-FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini yazarsın, model bir değişiklik planı önerir, Auralith planı denetler, onayını alır, uygular ve sonucu FL Studio'dan geri okuyarak doğrular.
+FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini yazarsın, model bir değişiklik planı önerir, Auralith planı denetler, projeyi yedekleyip uygular ve sonucu FL Studio'dan geri okuyarak doğrular.
 
 - Ayarlar → Ses kütüphanesi → Projeler konumu ile eski FLP’lerini özetle. `feedback: …` yorumların ve çalışma günlüklerin Obsidian’a yazılır.
 - Model FL Studio'ya doğrudan yazamaz. Yalnız tanımlı işlemlerden oluşan bir plan önerir.
-- Her değişiklikten önce projenin kopyası alınır. `.flp` dosyan yalnız sonucu beğenince ya da bir dizilişi onaylayınca, eskisi yedeklenip değiştirilir.
-- Ses ölçümü ve mastering bilgisayarında yapılır. Kısa kayıtlar yalnız Ayarlar'dan izin verirsen yapay zekâya dinletilir.
+- Her değişiklikten önce projenin kopyası alınır. `.flp` dosyan yalnız sonucu beğenince ya da bir diziliş isteyince, eskisi yedeklenip değiştirilir. Geri alınabilen değişiklikler için onay sorulmaz; beğenmezsen "geri al" yazarsın.
+- Ses ölçümü ve mastering bilgisayarında yapılır. Hangi yapay zekânın verini işleyebileceği ve kısa kayıtların dinletilip dinletilmeyeceği kurulumda sorulur. Tek bir yapay zekâyla da çalışır.
+- Bir şey ters giderse nedenini araştırır, çözümünü söyler; izin verdiysen analizi buraya kayıt olarak yazar.
 - Geri bildirimlerin Obsidian'da açılabilen notlara yazılır. Sohbetteki beğeni ve itirazların da işlenir, sonraki önerilerde zevkin olarak kullanılır.
 
 ## Durum
 
-Çekirdek, panel, ses ölçümü ve hafıza bellek içi deneme DAW'ı ile test edildi. Temel yazma, geri okuma, geri alma ve efekt ekleme FL Studio 26.2.3 ile tek bilgisayarda, boş bir projede denendi. **Gerçek şarkı projelerinde henüz sınanmadı.** Ayrıntı: [Faz 0 raporu](docs/FAZ-RAPORU.md).
+Çekirdek, panel, ses ölçümü ve hafıza bellek içi deneme DAW'ı ile test edildi. Temel yazma, geri okuma, geri alma ve efekt ekleme FL Studio 26.2.3 ile tek bilgisayarda, boş bir projede denendi; sohbetten beat yazma, dinleyip düzeltme ve geri alma gerçek bir projede çalıştı. **Başka bilgisayarda henüz sınanmadı.** Ayrıntı: [Faz 0 raporu](docs/FAZ-RAPORU.md).
 
 ## Kurulum
 
@@ -44,6 +45,10 @@ uv run auralith --home .\data --keep-alive
 ```
 
 [API](docs/API.md) · [Mimari kararlar](docs/ADR) · [Sorun giderme](docs/runbooks/sorun-giderme.md) · [Ajan kuralları](AGENTS.md)
+
+## Lisans
+
+[GNU AGPL-3.0](LICENSE). Aşağıdaki kaynaklar kendi lisansları altındadır.
 
 ## Kullanılan kaynaklar
 

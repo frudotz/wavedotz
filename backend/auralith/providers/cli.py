@@ -39,6 +39,7 @@ def kill_tree(proc: subprocess.Popen) -> None:
 
 class CliProvider:
     id = label = ""
+    cloud = True
     status_args: tuple[str, ...] = ()
     login_args: tuple[str, ...] = ()
     drop_env: tuple[str, ...] = ()  # abonelik girişi kullanılsın; ortamdaki anahtar ücret yazmasın

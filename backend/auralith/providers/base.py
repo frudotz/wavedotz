@@ -28,6 +28,7 @@ class Completion:
 class Provider(Protocol):
     id: str
     label: str
+    # Veriyi bilgisayar dışına gönderen sağlayıcıda `cloud = True`: kullanıcının izni olmadan çağrılmaz.
 
     def status(self) -> dict: ...
 
