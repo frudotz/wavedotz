@@ -19,8 +19,9 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | Kontrol noktası, alanların geri yazılması | PARTIAL (eski .flp elle açılır) | Geçti |
 | Beğenilince projeyi kaydetme | PARTIAL (eski dosya yedeklenir) | Gerçek bir şarkının kopyasında bir kez geçti; yedek eski dosyayla aynı çıktı |
 | Susturma, adlandırma, pattern oluşturma | SUPPORTED / PARTIAL | Yalnız taklit köprü |
-| Render, ses yakalama | UNSUPPORTED (WAV elle eklenir) | Yok |
-| Playlist, plugin parametresi, kanala sample yükleme | UNSUPPORTED | Yok |
+| Ses yakalama ve dinletme | SUPPORTED (Windows) | Gerçek FL ve Antigravity ile sohbetten geçti |
+| Kanala ses ekleme, Playlist dizme | PARTIAL (yeni .flp kopyası) | Gerçek bir şarkıdan hazırlanıp geri okundu; dizilmiş kopya FL'de henüz açılmadı |
+| Render, plugin parametresi | UNSUPPORTED (WAV elle eklenir) | Yok |
 
 ## Fazlar
 
@@ -30,14 +31,14 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | 1 Temel | GO | API, SQLite, olay akışı, panel; üç model CLI'ı ile canlı deneme (8-11 sn, tek deneme) |
 | 2 Güvenli gateway | GO (deneme DAW'ı) | Bayat plan, hata enjeksiyonu, elle değişiklik, geri dönüş testleri |
 | 3 Çoklu model | GO | Yönlendirme, yedek model, 429, bütçe, eleştirmen |
-| 4 Ses | GO | Sentetik sinyaller ve FFmpeg karşılaştırması. Ses buluta gitmez |
+| 4 Ses | GO | Sentetik sinyaller ve FFmpeg karşılaştırması. Ses yalnız izinle buluta gider |
 | 5 Üretim | HOLD | Nota, mix, kit önerisi ve efekt ekleme var; gerçek şarkıyla denenmedi |
 | 6 Geri bildirim ve hafıza | GO | Değişmez kayıt, not çakışması, FTS5 arama |
 | 7 Öğrenme | CONDITIONAL | Aday kendiliğinden kural olmuyor. Gerçek kullanım verisi ve holdout sonucu yok |
 | 8 Mastering | CONDITIONAL | Ölçülen hedefler sınanıyor. Bağımsız dinleme yapılmadı |
 | 9 Yayın | CONDITIONAL | Kurulum, açılış ve kaldırma aynı makinede temiz klasörde çalıştı. Başka bilgisayarda denenmedi |
 
-Testler: 266 geçti; gerçek FL testleri ayrı çalıştırılır. Altı bağımsız incelemenin veri kaybı ve doğrulama bulguları düzeltildi, regresyon testleri eklendi. Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
+Testler: 290 geçti; gerçek FL testleri ayrı çalıştırılır. Altı bağımsız incelemenin veri kaybı ve doğrulama bulguları düzeltildi, regresyon testleri eklendi. Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
 
 ## Açık riskler
 

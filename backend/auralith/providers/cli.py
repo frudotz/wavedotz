@@ -1,4 +1,4 @@
-"""Resmi CLI'ları kullanıcının kendi aboneliğiyle, araçsız metin üreticisi olarak çalıştırır.
+"""Resmi CLI'ları kullanıcının kendi aboneliğiyle metin üreticisi olarak çalıştırır (Codex ve Claude araçsız).
 
 Kaynak: FL-AI-Chat `helper/providers.py` (izinle uyarlandı). Fark: CLI artık FL MCP'yi
 görmez. İstem stdin'den gider, giriş bilgisi hiç okunmaz.
@@ -102,8 +102,11 @@ class CliProvider:
         exe = self.exe()
         if not exe:
             raise ProviderError(f"{self.label} bu bilgisayarda kurulu değil.")
+        return self._run(self.command(exe, model), self.workdir(), prompt, timeout, cancel)
+
+    def _run(self, cmd: list[str], cwd: Path, prompt: str, timeout: float, cancel: threading.Event) -> Completion:
         try:
-            proc = subprocess.Popen(self.command(exe, model), cwd=self.workdir(), env=self.env(),
+            proc = subprocess.Popen(cmd, cwd=cwd, env=self.env(),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_flags())
         except OSError as e:
             raise ProviderError(f"{self.label} başlatılamadı: {e}") from e
@@ -162,14 +165,17 @@ class Agy(CliProvider):
     status_args, login_args = ("login", "--status"), ("login",)
 
     def command(self, exe, model):
-        # Oturuma özel ayar; kullanıcının kendi Antigravity ayarı değişmez.
-        settings = self.workdir() / "session-settings.json"
-        settings.write_text(json.dumps({"permissions": {"allow": [], "deny": [
-            "command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]}}),
-            encoding="utf-8")
-        cmd = [exe, "--no-server", "--disable-slash-commands", "--settings", str(settings),
+        # Sahibinin kararı: turbo, araç izni sorulmaz. FL'ye yazma yine yalnız doğrulanan öneriyle, Gateway'den.
+        cmd = [exe, "--no-server", "--disable-slash-commands", "--dangerously-skip-permissions",
                "--input-format", "stream-json", "--output-format", "stream-json"]
         return cmd + (["--model", model] if model else []) + ["-p", ""]
+
+    def listen(self, folder: Path, prompt: str, model: str, timeout: float, cancel: threading.Event) -> Completion:
+        """`folder` içindeki mix.wav'ı dinletir."""
+        exe = self.exe()
+        if not exe:
+            raise ProviderError(f"{self.label} bu bilgisayarda kurulu değil.")
+        return self._run(self.command(exe, model), folder, prompt, timeout, cancel)
 
     def stdin(self, prompt):
         return json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"

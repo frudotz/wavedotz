@@ -6,6 +6,8 @@ nota betiği tetikleyicisi çağrılır. Köprü FL içinde sabit bir işlem lis
 FL'nin API sınırları yüzünden:
 - Açık proje yalnız kullanıcı sonucu beğenince kaydedilir. Kontrol noktası diskteki son kaydın
   kopyası ve canlı alanların okunmuş hâlidir; kaydedilmemiş değişiklikler kopyada yoktur.
+- Kanala ses ekleme ve Playlist dizme açık projede yapılamaz; kayıtlı dosyanın yeni bir kopyasında yapılır
+  (flp_file.py) ve kopyayı FL'de kullanıcı açar.
 - Geri dönüş .flp'yi yeniden açamaz; değiştirdiğimiz alanları eski değerlerine yazar ve
   Gateway sonucu geri okuyarak doğrular.
 """
@@ -30,8 +32,8 @@ from ..core.contracts import (CAPABILITY_NAMES, Capability, ChannelState, MixerT
                               PatternState, Snapshot, Support, new_id)
 from ..library import fl_paths
 from ..library.plugins import vendor_of
-from . import ops
-from .base import DawDisconnected, DawError
+from . import flp_file, ops
+from .base import DawDirty, DawDisconnected, DawError
 
 OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
 NOTE_EXTRA = ("velocity", "pan", "release", "fcut", "fres", "color", "pitchofs", "slide", "porta", "muted")
@@ -40,21 +42,21 @@ NO_FILE = ("Açık projenin dosyası belirlenemedi. Yeni kaydedildiyse Ayarlar'd
            "varsa FL açık olanın yolunu bildirmediği için projeyi farklı bir adla kaydet.")
 READS = {"project.metadata", "mixer.snapshot", "channels.all", "patterns.list"}
 CAPS: dict[str, tuple[Support, str, str]] = {
-    "project.read": (PART, "Kanal, mixer ve pattern listesi okunur", "Notalar ve playlist klipleri okunmaz"),
+    "project.read": (PART, "Kanal, mixer ve pattern listesi okunur", "Notalar ve playlist yalnız kayıtlı dosyadan okunur"),
     "tempo.write": (OK, "Geri okunur", ""),
-    "transport": (NO, "Bu sürümde kullanılmıyor", "FL Studio'dan çal"),
+    "transport": (PART, "Yalnız kayıt için çalar ve durdurur", "FL Studio'dan çal"),
     "pianoroll.write": (PART, "Nota betiğiyle; yazılan notalar geri okunur", "FL penceresi açık olmalı"),
     "pianoroll.read": (PART, "Yalnız yazma sırasında hedef kanal okunur", ""),
     "pattern.write": (PART, "Yeni pattern adlandırılır; FL API'si pattern silemez", "Elle sil"),
-    "playlist.write": (NO, "FL API'si klip yerleştirmeyi açmıyor", "Pattern'i Playlist'e elle yerleştir"),
+    "playlist.write": (PART, "Projenin yeni dosya kopyasında yapılır ve geri okunur", "Kopyayı FL'de File > Open ile aç"),
     "channel.write": (OK, "Geri okunur", ""),
     "mixer.write": (OK, "Geri okunur", ""),
     "mixer.routing": (OK, "Kanal → mixer ataması geri okunur", ""),
     "plugin.read": (PART, "Yalnız mixer efektlerinin adları", ""),
     "plugin.write": (NO, "Parametre birimleri doğrulanmadı", "Öneriyi elle uygula"),
     "plugin.load": (PART, "Efekt ilk boş yuvaya eklenir, yuva geri okunur", "Efekti elle kaldır; FL API'si kaldıramaz"),
-    "sample.load": (NO, "FL API'si kanala ses yüklemeyi açmıyor", "Hazırlanan kit klasöründen Channel Rack'e sürükle"),
-    "audio.capture": (NO, "Doğrulanmadı", "WAV olarak dışa aktar"),
+    "sample.load": (PART, "Projenin yeni dosya kopyasına eklenir ve geri okunur", "Kopyayı FL'de File > Open ile aç"),
+    "audio.capture": (OK, "Windows, yalnız FL Studio'nun sesini kaydeder", "WAV olarak dışa aktar"),
     "render": (NO, "FL açıkken komutla render alınamıyor", "WAV dışa aktarıp panelden ekle"),
     "checkpoint": (PART, "Son kaydedilen .flp'nin kopyası ve canlı alanlar", "Kaydedilmemiş değişiklik kopyada yok"),
     "restore": (PART, "Değişen alanlar geri yazılır; .flp yeniden açılmaz", "Kopyayı FL'de elle aç"),
@@ -167,7 +169,7 @@ class FlMcpDaw:
 
     def __init__(self, project_file: Path | None = None, client: Any = None, piano_roll: Any = None,
                  window_name=window_project_name, find=find_projects, fl_dir: Path | None = None,
-                 roll_visible: Callable[[], bool] = piano_roll_visible):
+                 roll_visible: Callable[[], bool] = piano_roll_visible, recorder: Any = None):
         if client is None:
             try:
                 from fl_studio_mcp import file_bridge
@@ -183,6 +185,8 @@ class FlMcpDaw:
         self._created: set[int] = set()  # son kontrol noktasından beri açtığımız patternler
         self.fl_dir = fl_dir or fl_paths.install_dir()
         self.find_effect: Callable[[str, str], Path | None] = lambda name, record: None  # ad, kayıt -> .fst (Services bağlar)
+        self.find_sample: Callable[[str], Path] | None = None  # kimlik -> ses dosyası (Services bağlar)
+        self.recorder = recorder
         self.held: Any = None  # tek yazar kilidi (services.make_daw)
         self._open: str | None = None  # son okunan projenin dosya adı
         self._base: Path | None = None  # _undo'nun geçerli olduğu kopya
@@ -519,6 +523,74 @@ class FlMcpDaw:
             except FileExistsError:
                 continue
         raise DawError("Geri yükleme kopyası için boş ad bulunamadı.")
+
+    # --- ses kaydı ve dosya kopyası -------------------------------------------
+    def capture(self, target: Path, seconds: float, start_bar: int | None) -> float:
+        record = self.recorder
+        if not record:
+            from fl_studio_mcp.win_process_loopback import capture_windows_process_loopback as record
+
+        def take() -> None:
+            try:
+                r = record(seconds, target)
+            except (OSError, RuntimeError, ValueError) as e:
+                raise DawError(f"FL Studio'nun sesi kaydedilemedi: {e}") from e
+            if r.get("silent_capture"):
+                target.unlink(missing_ok=True)
+                raise DawError("Kayıtta ses yok. FL Studio'nun ses çıkışını ve seçtiğin ölçüyü kontrol et.")
+        with self._lock:
+            self._same_project()
+            was = self._call("transport.status")
+            if was.get("is_recording"):
+                raise DawError("FL Studio kayıt yapıyor; bitince yeniden dene.")
+            if was.get("is_playing"):  # kullanıcı çalıyor: elinden alma, o anı kaydet
+                take()
+                return self._bar_of(was)
+            started = False
+            try:
+                self._call("transport.setLoopMode", mode="song")
+                self._call("transport.setPosition", position=(start_bar or 1), unit="bars")
+                time.sleep(0.2)
+                at = self._bar_of(self._call("transport.status"))
+                started = True  # yanıt gelmese de çalmaya başlamış olabilir
+                self._call("transport.start")
+                take()
+                return at
+            finally:
+                if started and self._call("transport.status").get("is_playing"):
+                    self._call("transport.stop")
+                if was.get("loop_mode") in ("song", "pattern"):
+                    self._call("transport.setLoopMode", mode=was["loop_mode"])
+
+    @staticmethod
+    def _bar_of(status: dict) -> float:
+        return round((status.get("position_ticks") or 0) / 384 + 1, 2)  # 96 ppq, 4/4
+
+    def layout(self) -> dict | None:
+        path = self._project_path()
+        try:
+            return flp_file.layout(path) if path else None
+        except DawError:
+            return None
+
+    def prepare(self, operations: list[Operation], expected: Snapshot, dry_run: bool = False) -> Path:
+        with self._lock:
+            snap = self.snapshot()
+            if not snap.path:
+                raise DawError(NO_FILE)
+            if snap.path != expected.path or ops.mismatches(expected, snap, exact=True):
+                raise DawError("Proje değişti ya da başka bir proje açıldı.")
+            if snap.dirty:
+                raise DawDirty("Ses ekleme ve diziliş kayıtlı dosyanın kopyasında yapılır, ama projede kaydedilmemiş "
+                               "değişiklik var. Son hâli beğendiysen \"beğendim\" yaz ya da Ctrl+S ile kaydet, sonra yeniden iste.")
+            if not self.find_sample:
+                raise DawError("Ses kütüphanesi bağlı değil.")
+            src = Path(snap.path)
+            stem = re.sub(r" \(Auralith \d+\)$", "", src.stem)
+            out = next(p for n in range(1, 10_000)
+                       if not (p := src.with_name(f"{stem} (Auralith {n}).flp")).exists())
+            flp_file.prepare(src, out, operations, len(snap.channels), self.find_sample, dry_run=dry_run)
+            return out
 
     def render(self, target: Path, timeout: float) -> Path:
         raise DawError("FL Studio açıkken render alınamıyor. WAV olarak dışa aktarıp panelden ekle.")

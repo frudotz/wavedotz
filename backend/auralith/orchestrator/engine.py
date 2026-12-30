@@ -3,15 +3,18 @@ from __future__ import annotations
 
 import logging
 import shutil
+import tempfile
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 from ..audio import analysis, render_qa
+from ..audio.wav import read_wav, write_wav
 from ..core.config import Config
-from ..core.contracts import MemoryHit, Mode, Plan, Risk, Role, RunRequest, RunStatus, Scope, new_id
+from ..core.contracts import ListenRequest, MemoryHit, Mode, Plan, Risk, Role, RunRequest, RunStatus, Scope, Snapshot, new_id
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision
+from ..daw import ops
 from ..daw.gateway import Gateway
 from ..library.catalog import Catalog
 from ..providers.base import Provider, ProviderBusy, ProviderCancelled, ProviderError
@@ -22,6 +25,7 @@ log = logging.getLogger("auralith")
 S = RunStatus
 OUTCOME = {S.FAILED: "başarısız oldu", S.CANCELLED: "kullanıcı durdurdu ya da reddetti",
            S.AWAITING_HUMAN: "yarım kaldı, kullanıcı bakacak"}
+LISTEN_SECONDS = 30
 ACTIVE = {S.QUEUED, S.RUNNING, S.AWAITING_APPROVAL}
 
 
@@ -183,7 +187,8 @@ class Engine:
     def _last_applied(self, run: dict) -> bool:
         """Beğeni ancak bir önceki çalışma projeyi değiştirdiyse kaydetme sayılır."""
         last = next((r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]), None)
-        return bool(last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"])
+        return bool(last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"]
+                    and not ops.file_plan(Plan.model_validate(last["plan"]).proposal))
 
     def _think(self, run: dict, feedback: str = "", metrics: dict | None = None,
                deadline: float | None = None) -> None:
@@ -200,16 +205,25 @@ class Engine:
         if metrics is None:
             metrics = self._last_metrics(run["project_id"])
         library = self.library.prompt(req.prompt, role, rid) if self.library else {}
+        layout = self.gateway.layout() if role == Role.PRODUCER else None
         reviewed, asked, refused = False, [], None
-        for left in range(budget["max_revisions"], -1, -1):
+        heard = False
+
+        def ask() -> tuple[dict, Snapshot, str]:
             project = self.store.project(run["project_id"])
             snap = self.store.snapshot(project["active_revision_id"])
-            text = self._complete(run, role, reason, prompts.build(
+            return project, snap, self._complete(run, role, reason, prompts.build(
                 role, req, snap, self.gateway.capabilities(), hits, metrics, self._history(run), feedback,
-                library),
-                [h.note_id for h in hits], deadline)
+                library, layout, can_listen=not heard), [h.note_id for h in hits], deadline)
+        for left in range(budget["max_revisions"], -1, -1):
+            project, snap, text = ask()
             try:
                 proposal = prompts.parse(text)
+                if proposal.listen and not heard:  # çalışma başına bir kez
+                    heard = True
+                    metrics, feedback = self._hear(run, proposal.listen, metrics)
+                    project, snap, text = ask()
+                    proposal = prompts.parse(text)
                 if self.library:
                     self.library.check(proposal, library)
                 plan = self.gateway.plan(rid, project, proposal, req.scope, req.mode)
@@ -289,6 +303,8 @@ class Engine:
                                    cancelled=lambda: cancel.is_set() or late(), emit=lambda t, **k: self.store.emit(rid, t, **k))
         if out.status == "cancelled" and not cancel.is_set():
             raise BudgetExceeded(f"Süre sınırı doldu. {out.message}")
+        if out.status == "prepared":
+            return self._finish(rid, S.DONE, out.message)
         if out.status != "applied":
             status = {"cancelled": S.CANCELLED, "restored": S.FAILED}.get(out.status, S.AWAITING_HUMAN)
             return self._finish(rid, status, out.message)
@@ -323,6 +339,57 @@ class Engine:
         project, path = self.gateway.render(revision_id, timeout)
         return self.register(project["id"], revision_id, path, run_id)
 
+    def _hear(self, run: dict, want: ListenRequest, metrics: dict | None) -> tuple[dict | None, str]:
+        """FL'yi kaydeder, ölçer ve izin varsa dinletir. Olmazsa model nedenini kullanıcıya söyler."""
+        rid = run["id"]
+        self.store.emit(rid, "audio.capture",
+                        message=f"Şarkı {want.start_bar}. ölçüden {want.seconds:.0f} sn dinleniyor.")
+        try:
+            project, path, at = self.gateway.capture(want.seconds, want.start_bar)
+        except AuralithError as e:
+            return metrics, f"Şarkı dinlenemedi: {e} Kullanıcıya bunu söyle."
+        if project["id"] != run["project_id"]:
+            raise Conflict("FL Studio'da başka bir proje açık.")
+        # Kayıt, Windows'un FL için ses düzeyinden geçer: mutlak seviye mix'i göstermez, tepe eşitlenir.
+        x, sr = read_wav(path)
+        x *= 0.89 / max(float(abs(x).max()), 1e-9)
+        write_wav(path, x, sr, "32f", overwrite=True)
+        note = "Seviye eşitlendi: LUFS ve tepe mix'in gerçek seviyesi değildir"
+        art = self.register(project["id"], project["active_revision_id"], path,
+                            extra={"kayıt": {"başlangıç_ölçüsü": at, "saniye": want.seconds, "not": note}})
+        out = {**art["analysis"]["metrics"], "dinleme": self._listen(rid, x, sr)}
+        self.store.add_analysis(art["id"], analysis.ALGORITHM_VERSION, out)
+        return out, ""
+
+    def _listen(self, rid: str, x, sr: int) -> str:
+        if not self.config().privacy.cloud_audio:
+            return "Yapılmadı: kaydın yapay zekâya gönderilmesi kapalı. Kullanıcı Ayarlar > Gizlilik'ten açabilir."
+        ref = self.config().models.listener
+        provider = self.providers.get(ref.provider)
+        if not hasattr(provider, "listen"):
+            return "Yapılmadı: seçili dinleyici sağlayıcı ses dinleyemiyor."
+        tid = self.store.start_task(rid, "listener", ref.provider, ref.model or "varsayılan", prompts.VERSION,
+                                    "Şarkı dinleniyor", [])
+        self.store.emit(rid, "task.started", task_id=tid, role="listener", provider=ref.provider, model=ref.model,
+                        reason="Şarkı dinleniyor")
+        t0, done, error = time.monotonic(), None, ""
+        try:
+            with tempfile.TemporaryDirectory(prefix="auralith-dinle-", ignore_cleanup_errors=True) as folder:
+                write_wav(Path(folder) / "mix.wav", x[:sr * LISTEN_SECONDS], sr)
+                done = provider.listen(Path(folder), prompts.LISTEN, ref.model, 120, self.cancels[rid])
+            return done.text.strip()[:1500]
+        except ProviderCancelled:
+            raise
+        except ProviderError as e:
+            error = str(e)
+            return "Yapılamadı; yalnız ölçüm var."
+        finally:
+            self.store.add_usage(rid, tid, ref.provider, ref.model or "varsayılan", done and done.input_tokens,
+                                 done and done.output_tokens, time.monotonic() - t0)
+            self.store.end_task(tid, "completed" if done else "failed", error)
+            self.store.emit(rid, "task.completed", task_id=tid, role="listener", provider=ref.provider, ok=bool(done),
+                            **({"message": error} if error else {}))
+
     def attach(self, revision_id: str, source: Path) -> dict:
         """Kullanıcının FL'den dışa aktardığı WAV'ı arşive kopyalar; kaynağa dokunmaz."""
         if source.suffix.lower() != ".wav" or not source.is_file():
@@ -334,7 +401,8 @@ class Engine:
         shutil.copyfile(source, path)
         return self.register(pid, revision_id, path)
 
-    def register(self, project_id: str, revision_id: str, path: Path, run_id: str | None = None) -> dict:
+    def register(self, project_id: str, revision_id: str, path: Path, run_id: str | None = None,
+                 extra: dict | None = None) -> dict:
         qa = render_qa.check_render(path)
         # Sessiz ama sağlam dosya bir ölçüm sonucudur: otonom düzeltme turu onu görmeli.
         if any(not c["ok"] and c["name"] != "signal" for c in qa["checks"]):
@@ -342,7 +410,7 @@ class Engine:
             raise Invalid("Render tamamlanmış sayılmadı: "
                           + "; ".join(c["detail"] for c in qa["checks"] if not c["ok"]))
         art = self.store.add_artifact(project_id, revision_id, "render", path)
-        metrics = analysis.analyze(path)
+        metrics = {**analysis.analyze(path), **(extra or {})}
         metrics["problems"] = analysis.problems(metrics)
         self.store.add_analysis(art["id"], analysis.ALGORITHM_VERSION, metrics)
         if run_id:

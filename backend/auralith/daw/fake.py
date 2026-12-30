@@ -34,7 +34,8 @@ class FakeDaw:
     def __init__(self, state: Snapshot | None = None):
         self.state = state or demo_project()
         self.online = True
-        self.unsupported: set[str] = set()
+        self.unsupported = {"playlist.write", "plugin.read", "plugin.write", "sample.load"}
+        self.folder: Path | None = None  # hazırlanan kopyaların yeri
         self.before_apply = None  # test kancası: (op) -> None; hata fırlatabilir
         self.writes = 0
         self._lock = threading.Lock()
@@ -47,8 +48,7 @@ class FakeDaw:
             raise DawDisconnected("Sahte DAW çevrimdışı.")
 
     def capabilities(self) -> dict[str, Capability]:
-        no = {"playlist.write", "plugin.read", "plugin.write", "sample.load", "audio.capture"} | self.unsupported
-        return {n: Capability(support=Support.UNSUPPORTED if n in no else Support.SUPPORTED,
+        return {n: Capability(support=Support.UNSUPPORTED if n in self.unsupported else Support.SUPPORTED,
                               evidence="Sahte DAW; gerçek FL Studio kanıtı değildir") for n in CAPABILITY_NAMES}
 
     def snapshot(self) -> Snapshot:
@@ -87,6 +87,23 @@ class FakeDaw:
             if expected and ops.mismatches(expected, self.state, exact=True):
                 raise DawError("Proje bu sırada elle değiştirildi; geri alma yapılmadı.")
             self.state = Snapshot.model_validate_json(checkpoint.read_text(encoding="utf-8"))
+
+    def capture(self, target: Path, seconds: float, start_bar: int | None) -> float:
+        self.render(target, 60)
+        return float(start_bar or 1)
+
+    def layout(self) -> None:
+        return None
+
+    def prepare(self, operations: list[Operation], expected: Snapshot, dry_run: bool = False) -> Path:
+        self._need()
+        state = expected
+        for op in operations:
+            state, _ = ops.simulate(state, op)
+        out = (self.folder or Path()) / "hazir.fake.json"
+        if not dry_run:
+            out.write_text(state.model_dump_json(), encoding="utf-8")
+        return out
 
     def render(self, target: Path, timeout: float) -> Path:
         """Pattern'leri art arda, basit sinüslerle çalar."""

@@ -21,6 +21,7 @@ class Models(Strict):
     mix_engineer: ModelRef = Field(default_factory=ModelRef)
     critic: ModelRef = Field(default_factory=ModelRef)
     curator: ModelRef = Field(default_factory=ModelRef)
+    listener: ModelRef = Field(default_factory=ModelRef)  # ses kaydını dinler; yalnız cloud_audio açıkken
     # Birincil sağlayıcı erişilemezse sırayla denenir. Boş: dur ve açıkla.
     fallbacks: list[ModelRef] = Field(default_factory=list)
 
