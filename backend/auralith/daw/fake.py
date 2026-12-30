@@ -35,7 +35,6 @@ class FakeDaw:
         self.state = state or demo_project()
         self.online = True
         self.unsupported = {"playlist.write", "plugin.read", "plugin.write", "sample.load"}
-        self.folder: Path | None = None  # hazırlanan kopyaların yeri
         self.before_apply = None  # test kancası: (op) -> None; hata fırlatabilir
         self.writes = 0
         self._lock = threading.Lock()
@@ -95,15 +94,15 @@ class FakeDaw:
     def layout(self) -> None:
         return None
 
-    def prepare(self, operations: list[Operation], expected: Snapshot, dry_run: bool = False) -> Path:
+    def arrange(self, operations: list[Operation], expected: Snapshot, dry_run: bool = False) -> Snapshot | None:
         self._need()
         state = expected
         for op in operations:
             state, _ = ops.simulate(state, op)
-        out = (self.folder or Path()) / "hazir.fake.json"
-        if not dry_run:
-            out.write_text(state.model_dump_json(), encoding="utf-8")
-        return out
+        if dry_run:
+            return None
+        self.state = state.model_copy(update={"dirty": False})
+        return self.snapshot()
 
     def render(self, target: Path, timeout: float) -> Path:
         """Pattern'leri art arda, basit sinüslerle çalar."""

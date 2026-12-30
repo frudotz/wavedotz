@@ -19,7 +19,7 @@ MAX_PLUGINS = 3  # bir planda; art arda açılan pluginler FL'yi ve bilgisayarı
 
 
 def file_plan(proposal: Proposal) -> bool:
-    """Plan açık projeyi değil, yeni bir proje dosyasını mı değiştiriyor."""
+    """Plan proje dosyasına yazılıp FL yeniden mi açılacak."""
     return any(op.type in FILE_ONLY for op in proposal.operations)
 
 
@@ -75,7 +75,8 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
                 raise Invalid(f"Playlist'in {c.track}. satırında {c.start_bar}. ölçüde klipler üst üste biniyor.")
             busy[c.track] = c.start_bar + c.bars
         target, before = "Playlist", None
-        after = f"{len(op.clips)} klip, {max(busy.values()) - 1} ölçü"
+        after = (f"{len(op.clips)} klip{' eklenir' if op.keep else ''}, {max(busy.values()) - 1} ölçü (proje yedeklenip kaydedilir, FL Studio kapanıp "
+                 "aynı projeyle yeniden açılır)")
     elif op.type == "write_notes":
         ch, pat = _find(s.channels, op.channel, "Kanal"), _find(s.patterns, op.pattern, "Pattern")
         old = pat.notes.get(str(op.channel), []) if pat.notes is not None else None
@@ -213,7 +214,7 @@ def review(snap: Snapshot, proposal: Proposal, scope: Scope, caps: dict[str, Cap
         raise Invalid(f"Tek seferde en çok {MAX_CHANNELS} ses kanalı eklenebilir; en gerekli olanları seç.")
     other = {op.type for op in proposal.operations} - IN_FILE
     if file_plan(proposal) and other:
-        raise Invalid(f"Diziliş yeni bir dosyada yapılır; aynı planda {', '.join(sorted(other))} olamaz.")
+        raise Invalid(f"Diziliş proje dosyasında yapılır; aynı planda {', '.join(sorted(other))} olamaz.")
     risk, diff, state = Risk.R0, [], snap
     for n, op in enumerate(proposal.operations, 1):
         cap = REQUIRED_CAPABILITY[op.type]

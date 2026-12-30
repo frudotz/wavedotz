@@ -7,10 +7,10 @@ FL'nin API sınırları yüzünden:
 - Açık proje yalnız kullanıcı sonucu beğenince kaydedilir. Kontrol noktası diskteki son kaydın
   kopyası ve canlı alanların okunmuş hâlidir; kaydedilmemiş değişiklikler kopyada yoktur.
 - Ses, FL'nin tarayıcısı üzerinden açık projeye eklenir (browser.py).
-- Playlist dizme açık projede yapılamaz; kayıtlı dosyanın yeni bir kopyasında yapılır (flp_file.py) ve kopyayı
-  FL'de kullanıcı açar.
-- Geri dönüş .flp'yi yeniden açamaz; değiştirdiğimiz alanları eski değerlerine yazar ve
-  Gateway sonucu geri okuyarak doğrular.
+- Playlist'e klip konamaz: proje yedeklenip kaydedilir, diziliş dosyaya yazılır (flp_file.py) ve FL aynı projeyle
+  yeniden açılır.
+- Geri dönüş, bu oturumda değiştirdiğimiz alanları eski değerlerine yazar; oturum dışındaki revizyonda dosyanın
+  kopyası yerine konup FL yeniden açılır. Gateway sonucu geri okuyarak doğrular.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ from ..library import fl_paths
 from ..library.plugins import vendor_of
 from ..library.stock_params import STOCK_PARAMS
 from . import browser, flp_file, ops
-from .base import DawDirty, DawDisconnected, DawError
+from .base import DawDisconnected, DawError
 
 OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
 SAMPLER = Path("Data/Patches/Plugin database/Generators/Sampler/Sampler.fst")
@@ -45,7 +45,8 @@ LOST = re.compile(r"unavailable|status unknown|timed out|no response", re.I)
 NO_FILE = ("Açık projenin dosyası belirlenemedi. Yeni kaydedildiyse Ayarlar'dan yolunu yaz. Aynı adda başka projen "
            "varsa FL açık olanın yolunu bildirmediği için projeyi farklı bir adla kaydet.")
 READS = {"project.metadata", "mixer.snapshot", "channels.all", "patterns.list", "transport.status", "plugins.params",
-         "plugins.name", "plugins.getParam", "project.undoHistory"}
+         "plugins.name", "plugins.getParam", "project.undoHistory", "project.changedFlag"}
+REOPEN_WAIT = 60  # saniye
 CAPS: dict[str, tuple[Support, str, str]] = {
     "project.read": (PART, "Kanal, mixer ve pattern listesi okunur", "Notalar ve playlist yalnız kayıtlı dosyadan okunur"),
     "tempo.write": (OK, "Geri okunur", ""),
@@ -53,7 +54,7 @@ CAPS: dict[str, tuple[Support, str, str]] = {
     "pianoroll.write": (PART, "Nota betiğiyle; yazılan notalar geri okunur", "FL penceresi açık olmalı"),
     "pianoroll.read": (PART, "Yalnız yazma sırasında hedef kanal okunur", ""),
     "pattern.write": (PART, "Yeni pattern adlandırılır; FL API'si pattern silemez", "Elle sil"),
-    "playlist.write": (PART, "Projenin yeni dosya kopyasında yapılır ve geri okunur", "Kopyayı FL'de File > Open ile aç"),
+    "playlist.write": (PART, "Yedeklenen proje dosyasına yazılır; FL aynı projeyle yeniden açılır", "Playlist'e elle diz"),
     "channel.write": (OK, "Geri okunur", ""),
     "mixer.write": (OK, "Geri okunur", ""),
     "mixer.routing": (OK, "Kanal → mixer ataması geri okunur", ""),
@@ -64,7 +65,7 @@ CAPS: dict[str, tuple[Support, str, str]] = {
     "audio.capture": (OK, "Windows, yalnız FL Studio'nun sesini kaydeder", "WAV olarak dışa aktar"),
     "render": (NO, "FL açıkken komutla render alınamıyor", "WAV dışa aktarıp panelden ekle"),
     "checkpoint": (PART, "Son kaydedilen .flp'nin kopyası ve canlı alanlar", "Kaydedilmemiş değişiklik kopyada yok"),
-    "restore": (PART, "Değişen alanlar geri yazılır; .flp yeniden açılmaz", "Kopyayı FL'de elle aç"),
+    "restore": (PART, "Değişen alanlar geri yazılır; eski revizyon için FL yeniden açılır", "Kopyayı FL'de elle aç"),
     "manual_change_detection": (PART, "Notalar ve playlist dışındaki değişiklikler görülür", ""),
 }
 assert set(CAPS) == set(CAPABILITY_NAMES)
@@ -158,6 +159,23 @@ def _same_notes(wrote: list[dict], read: list[dict]) -> bool:
         x[0] == y[0] and all(abs(p - q) <= 1 / 128 for p, q in zip(x[1], y[1])) for x, y in zip(a, b))
 
 
+def _swap(path: Path, content: bytes) -> None:
+    """Dosyayı tek adımda değiştirir; yarım yazılmış proje kalmaz."""
+    tmp = path.with_name(f".{path.name}.auralith")
+    try:
+        tmp.write_bytes(content)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def relaunch(path: Path, changed: Callable[[], Any]) -> dict:
+    """FL'yi, kaydedilmemiş değişiklik ve açık soru penceresi yoksa kapatıp aynı projeyle açar (FL 26.2.3'te ~8 sn)."""
+    from fl_studio_mcp import fl_windows
+    return fl_windows.relaunch_fl_project_safely(path, allow_restart=True, wait_close_sec=30, confirm_relaunch_sec=90,
+                                                 changed_flag_fn=changed)
+
+
 def _trace(path: Path) -> tuple[str, int, int]:
     st = path.stat()
     return str(path), st.st_mtime_ns, st.st_size
@@ -183,7 +201,8 @@ class FlMcpDaw:
 
     def __init__(self, project_file: Path | None = None, client: Any = None, piano_roll: Any = None,
                  window_name=window_project_name, find=find_projects, fl_dir: Path | None = None,
-                 roll_visible: Callable[[], bool] = piano_roll_visible, recorder: Any = None):
+                 roll_visible: Callable[[], bool] = piano_roll_visible, recorder: Any = None,
+                 relaunch: Callable[..., dict] = relaunch):
         if client is None:
             try:
                 from fl_studio_mcp import file_bridge
@@ -193,7 +212,7 @@ class FlMcpDaw:
             client, piano_roll = BridgeClient(timeout=10), file_bridge.stage_and_run
         self.client, self.piano_roll = client, piano_roll
         self.project_file, self.window_name, self.find = project_file, window_name, find
-        self.roll_visible = roll_visible
+        self.roll_visible, self.relaunch = roll_visible, relaunch
         # Bu oturumda yaptığımız ve alan alan geri yazılamayan adımlar, sırayla:
         # [notes, pattern, kanal, eski notalar, yazdığımızın özeti] | [pattern, no] | [channel] | [effect]
         # | [param, kanal, yuva, ayar no, eski değer, yazdığımız değer]
@@ -569,7 +588,14 @@ class FlMcpDaw:
             before = _trace(Path(snap.path))
             self._call("project.save")
             end = time.monotonic() + 20
-            while _trace(Path(snap.path)) == before or self._call("project.metadata").get("has_unsaved_changes") is not False:
+
+            def waiting() -> bool:
+                try:
+                    return _trace(Path(snap.path)) == before or \
+                        self._call("project.metadata").get("has_unsaved_changes") is not False
+                except FileNotFoundError:
+                    return True  # FL kaydederken eski dosyayı önce Backup klasörüne taşır
+            while waiting():
                 if time.monotonic() > end:
                     raise DawError("FL Studio projeyi kaydettiğini bildirmedi; Ctrl+S ile kaydet.")
                 time.sleep(0.2)
@@ -655,12 +681,11 @@ class FlMcpDaw:
     def restore(self, checkpoint: Path, expected: Snapshot | None = None) -> None:
         with self._lock:
             if checkpoint not in self._marks:
-                # Notalar okunamadığı için eski kopyaya alan alan dönmek eksik kalırdı.
                 state = checkpoint.parent / "durum.json"
                 if state.is_file() and Snapshot.model_validate_json(state.read_text(encoding="utf-8")).dirty:
                     raise DawError("Bu revizyon hiç kaydedilmemişti; dosyası yok. Kaydedilmiş bir revizyon seç.")
-                raise DawError(f"FL Studio açık projeyi komutla değiştiremiyor. Hazırlanan kopyayı FL'de aç: "
-                               f"{self._copy_out(checkpoint)}")
+                self._reopen(checkpoint.read_bytes())  # notalar okunamadığı için alan alan dönmek eksik kalırdı
+                return
             try:
                 want = Snapshot.model_validate_json((checkpoint.parent / "durum.json").read_text(encoding="utf-8"))
             except (OSError, ValueError) as e:
@@ -740,20 +765,6 @@ class FlMcpDaw:
             now = self.snapshot()
         return now
 
-    def _copy_out(self, checkpoint: Path) -> Path:
-        """Arşiv kopyası düzenlenmesin diye projenin yanına yeni bir dosya koyar; üzerine yazmaz."""
-        src = self._project_path()
-        folder = src.parent if src else checkpoint.parent
-        for n in range(1, 1000):
-            out = folder / f"{checkpoint.stem} (geri yükleme {n}).flp"
-            try:
-                with open(out, "xb") as f:
-                    f.write(checkpoint.read_bytes())
-                return out
-            except FileExistsError:
-                continue
-        raise DawError("Geri yükleme kopyası için boş ad bulunamadı.")
-
     # --- ses kaydı ve dosya kopyası -------------------------------------------
     def capture(self, target: Path, seconds: float, start_bar: int | None, pattern: int | None = None) -> float:
         record = self.recorder
@@ -816,24 +827,62 @@ class FlMcpDaw:
         except DawError:
             return None
 
-    def prepare(self, operations: list[Operation], expected: Snapshot, dry_run: bool = False) -> Path:
+    def arrange(self, operations: list[Operation], expected: Snapshot, dry_run: bool = False) -> Snapshot | None:
         with self._lock:
             snap = self.snapshot()
             if not snap.path:
                 raise DawError(NO_FILE)
             if snap.path != expected.path or ops.mismatches(expected, snap, exact=True):
                 raise DawError("Proje değişti ya da başka bir proje açıldı.")
-            if snap.dirty:
-                raise DawDirty("Diziliş kayıtlı dosyanın kopyasında yapılır, ama projede kaydedilmemiş "
-                               "değişiklik var. Son hâli beğendiysen \"beğendim\" yaz ya da Ctrl+S ile kaydet, sonra yeniden iste.")
+            if dry_run and snap.dirty:
+                return None  # dosya eski; uygulamadan önce kaydedilir ve o zaman denetlenir
             if not self.find_sample:
                 raise DawError("Ses kütüphanesi bağlı değil.")
-            src = Path(snap.path)
-            stem = re.sub(r" \(Auralith \d+\)$", "", src.stem)
-            out = next(p for n in range(1, 10_000)
-                       if not (p := src.with_name(f"{stem} (Auralith {n}).flp")).exists())
-            flp_file.prepare(src, out, operations, len(snap.channels), self.find_sample, dry_run=dry_run)
-            return out
+            with tempfile.TemporaryDirectory(prefix="auralith-dizi-") as folder:
+                out = Path(folder) / "dizi.flp"
+                flp_file.prepare(Path(snap.path), out, operations, len(snap.channels), self.find_sample, dry_run=dry_run)
+                return None if dry_run else self._reopen(out.read_bytes())
+
+    def _reopen(self, content: bytes) -> Snapshot:
+        """Açık projenin dosyasını değiştirir, FL'yi kapatıp aynı projeyle açar (FL açıkken dosya yenileyemiyor).
+
+        Çağıran önce projeyi kaydeder ve yedekler. FL kapanmazsa eski dosya yerine konur."""
+        snap = self.snapshot()
+        if not snap.path:
+            raise DawError(NO_FILE)
+        if snap.dirty:
+            raise DawError("Projede kaydedilmemiş değişiklik var; kaybolmasın diye yeniden açılmadı. "
+                           "Ctrl+S ile kaydet, sonra yeniden iste.")
+        if self.playing():
+            self.stop()
+        path = Path(snap.path)
+        old = path.read_bytes()
+        _swap(path, content)
+        try:
+            r = self.relaunch(path, lambda: self._call("project.changedFlag"))
+        except (OSError, ValueError, RuntimeError) as e:
+            r = {"error": str(e)}
+        if not r.get("ok"):
+            if self.window_name() == path.name:  # hâlâ açık: bellekteki proje eski dosyaya aittir
+                _swap(path, old)
+                raise DawError(f"FL Studio yeniden açılamadı ({r.get('error')}); proje dosyan eski hâlinde. "
+                               "FL'de açık bir pencere ya da soru varsa kapatıp yeniden iste.")
+            raise DawDisconnected(f"FL Studio kapandı ama yeniden açılamadı. Projeyi elle aç: {path.name}")
+        self._steps.clear()  # FL'nin geri alma geçmişi de sıfırlandı; eski hâle dosyadan dönülür
+        self._marks.clear()
+        self._shown.clear()
+        self._history = self._base = self._copied = None
+        end = time.monotonic() + REOPEN_WAIT
+        while True:
+            try:
+                now = self.snapshot()
+                if now.path == snap.path:
+                    return now
+            except DawError:
+                pass
+            if time.monotonic() > end:
+                raise DawDisconnected("FL Studio yeniden açıldı ama proje okunamadı. Ekranda bir soru varsa yanıtla.")
+            time.sleep(1)
 
     def render(self, target: Path, timeout: float) -> Path:
         raise DawError("FL Studio açıkken render alınamıyor. WAV olarak dışa aktarıp panelden ekle.")

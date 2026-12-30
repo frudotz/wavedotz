@@ -41,6 +41,8 @@ class Bridge:
             return {"hidden": p["name"]}
         if action == "project.metadata":
             return {"tempo": self.tempo, "has_unsaved_changes": self.dirty, "selected_pattern": self.selected}
+        if action == "transport.status":
+            return {"is_playing": False}
         if action == "mixer.snapshot":
             return {"tracks": [dict(t) for t in self.mx]}
         if action == "channels.all":
@@ -255,17 +257,101 @@ def test_piano_roll_that_stays_open_blocks_note_writes(fl):
     assert b.notes[(1, 0)][0]["midi"] == 36
 
 
-def test_old_revision_is_prepared_as_a_new_file(fl):
+def restarts(b, gw, result=None):
+    """FL'yi kapatıp açan adımın taklidi; çağrıldığında kaydedilmemiş değişiklik olmamalı."""
+    seen = []
+
+    def go(path, changed):
+        assert not b.dirty
+        seen.append(path.read_bytes())
+        return result or {"ok": True}
+    gw.daw.relaunch = go
+    return seen
+
+
+def test_old_revision_replaces_the_file_and_fl_reopens_it(fl):
     b, gw, flp = fl
     execute(gw, {"type": "set_tempo", "bpm": 150})
     first = gw.store.revision_no(gw.last_project, 1)
     gw.daw._marks.clear()  # Auralith yeniden açıldı
-    b.dirty = False
-    flp.write_bytes(b"FLhd-v2")
-    with pytest.raises(Unavailable, match="geri yükleme 1"):
+    seen = restarts(b, gw)
+    with pytest.raises(Unavailable, match="kaydedilmemiş"):
         gw.restore(first["id"])
-    assert (flp.parent / "sarki (geri yükleme 1).flp").read_bytes() == b"FLhd-v1"
-    assert flp.read_bytes() == b"FLhd-v2" and b.tempo == 150
+    assert not seen and flp.read_bytes() == b"FLhd-v1"
+    b.dirty, b.tempo = False, 140.0  # kaydedildi; FL yeniden açılınca eski dosyadaki tempo okunur
+    flp.write_bytes(b"FLhd-v2")
+    gw.restore(first["id"])
+    assert seen == [b"FLhd-v1"] and flp.read_bytes() == b"FLhd-v1"
+    assert [f.name for f in flp.parent.glob("*.flp*")] == ["sarki.flp"]
+
+
+ARRANGE = {"type": "arrange_patterns", "clips": [{"pattern": 1, "track": 1, "start_bar": 1, "bars": 4}]}
+
+
+@pytest.fixture
+def playlist(fl, monkeypatch):
+    from auralith.daw import flmcp
+    b, gw, flp = fl
+    gw.daw.find_sample = lambda i: flp
+    monkeypatch.setattr(flmcp.flp_file, "prepare", lambda src, out, *a, dry_run: dry_run or out.write_bytes(
+        src.read_bytes() + b"|dizi"))
+    monkeypatch.setattr(flmcp.flp_file, "layout", lambda path: {"playlist": {}})
+    return b, gw, flp
+
+
+def test_arrangement_saves_backs_up_and_reopens_the_same_file(playlist):
+    b, gw, flp = playlist
+    b.dirty = True
+    seen = restarts(b, gw)
+    out = execute(gw, ARRANGE)
+    assert out.status == "applied" and seen == [b"FLhd-v1+|dizi"] and flp.read_bytes() == seen[0]
+    copies = {gw.store.artifact_path(a["id"]).read_bytes() for a in gw.store.artifacts(gw.last_project)}
+    assert copies == {b"FLhd-v1", b"FLhd-v1+", b"FLhd-v1+|dizi"}  # kayıttan önceki, kaydedilen, dizilen
+    assert "geri alındı" in gw.undo(gw.last_project, 1) and flp.read_bytes() == b"FLhd-v1+"
+
+
+def test_save_waits_while_fl_moves_the_old_file_away(fl, monkeypatch):
+    from auralith.daw import flmcp
+    b, gw, flp = fl
+    b.dirty, real, seen = True, flmcp._trace, []
+
+    def trace(path):
+        seen.append(1)
+        if len(seen) == 2:
+            raise FileNotFoundError(path)
+        return real(path)
+    monkeypatch.setattr(flmcp, "_trace", trace)
+    gw.daw.save()
+    assert len(seen) == 3 and not b.dirty
+
+
+def test_file_is_put_back_when_fl_does_not_close(playlist):
+    b, gw, flp = playlist
+    restarts(b, gw, {"ok": False, "error": "fl_close_timeout"})
+    with pytest.raises(Unavailable, match="eski hâlinde"):
+        execute(gw, ARRANGE)
+    assert flp.read_bytes() == b"FLhd-v1"
+
+
+def test_closed_fl_is_reported_and_the_arranged_file_stays(playlist):
+    b, gw, flp = playlist
+
+    def gone(path, changed):
+        gw.daw.window_name = lambda: None
+        return {"ok": False, "error": "OSError"}
+    gw.daw.relaunch = gone
+    out = execute(gw, ARRANGE)
+    assert out.status == "needs_human" and "elle aç" in out.message and flp.read_bytes().endswith(b"|dizi")
+
+
+def test_unsaved_playlist_edits_are_kept_and_the_model_is_asked_again(playlist, monkeypatch):
+    from auralith.daw import flmcp
+    b, gw, flp = playlist
+    b.dirty, seen = True, restarts(b, gw)
+    monkeypatch.setattr(flmcp.flp_file, "layout", lambda path: {"playlist": {1: path.read_bytes()}})
+    with pytest.raises(Unavailable, match="yeniden iste"):
+        execute(gw, ARRANGE)
+    assert not seen and flp.read_bytes() == b"FLhd-v1+"
 
 
 def test_lost_bridge_is_disconnect_and_autonomous_is_off(fl):
