@@ -22,6 +22,7 @@ Durum: kabul, 2026-12-30. FL Studio 26.2.3 ile `tests/e2e/test_real_fl.py` geçt
 - FL son projeler listesini kapanırken yazar. Yeni kaydedilen projenin yolu Ayarlar'dan verilmelidir.
 - Kanala sample ya da enstrüman yükleyen bir API yoktur.
 - FL, vuruş şiddetini kaydederken 1/128 adıma yuvarlar. Yazılan ve okunan notalar bu payla, kalan alanlar birebir karşılaştırılır; fark varsa nota geri alınmaz ve kullanıcıya bırakılır.
+- Piyano rulosu açıkken seçilen kanala geçmez; nota betiği eski kanalı okur ve oraya yazardı. Her nota işleminden önce pencere kapatılır, kapandığı doğrulanır ve hedef kanalla yeniden açılır. Kapanmazsa yazılmaz.
 - FL, açık projenin tam yolunu bildirmez. Aynı adda birden çok proje bulunursa yazma reddedilir; projeyi farklı adla kaydetmek gerekir.
 
 **Efekt ekleme.** Onaylanan plan, plugin'in kayıt dosyasının göreli yolunu ve özetini taşır. Dosya onaydan sonra değiştiyse efekt yüklenmez.
