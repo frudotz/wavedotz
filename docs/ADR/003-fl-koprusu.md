@@ -1,6 +1,6 @@
 # ADR-003: FL Studio köprüsü
 
-Durum: kabul, 2026-12-30. Gerçek FL Studio ile doğrulanmadı.
+Durum: kabul, 2026-12-30. FL Studio 26.2.3 ile `tests/e2e/test_real_fl.py` geçti (2026-12-30).
 
 **Karar.** `flmcp-studio==2.0.0` paketinin yalnız dosya köprüsü istemcisi kullanılır. MCP sunucusu, kurucusu ve diğer araçları kullanılmaz.
 
@@ -15,3 +15,9 @@ Durum: kabul, 2026-12-30. Gerçek FL Studio ile doğrulanmadı.
 **Sınırlar.** FL API'si playlist'e klip koymayı, FL açıkken render almayı ve proje açmayı desteklemez. Kontrol noktası, kaydedilmiş `.flp` dosyasının kopyasıdır. Eski bir revizyona dönmek için yeni bir kopya hazırlanır ve FL'de elle açılır. Bu yüzden otonom mod gerçek FL'de kapalıdır.
 
 **Kod incelemesi sonrası (2026-12-30).** Her yazmadan önce taze kopya alınır ve canlı projeyle karşılaştırılır. Nota değiştiren plan, hazırlanırken okunan notaların özetine bağlıdır; notalar onay beklerken değişirse plan uygulanmaz. Geri alma, araya giren kullanıcı değişikliğini görürse durur. Gerçek köprüyü aynı anda tek Auralith kullanır.
+
+**Canlı bulgular (26.2.3).**
+- FL, betiği boşta çalıştırmayabilir. Bağlantı, kalp atışı eskiyse MIDI ile uyandırılarak denetlenir.
+- Notaları yalnız okumak bile projeyi "kaydedilmemiş" yapar. Bu yüzden plan aşamasında nota okunmaz; planın dayandığı kaydedilmiş dosyanın izi (tarih ve boyut) saklanır, notalar kontrol noktasından sonra okunur.
+- FL son projeler listesini kapanırken yazar. Yeni kaydedilen projenin yolu Ayarlar'dan verilmelidir.
+- Kanala sample ya da enstrüman yükleyen bir API yoktur.

@@ -11,7 +11,7 @@ FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini y
 
 ## Durum
 
-Çekirdek, panel, ses ölçümü ve hafıza bellek içi deneme DAW'ı ile test edildi. **Gerçek FL Studio ile henüz doğrulanmadı.** Ayrıntı: [Faz 0 raporu](docs/FAZ-RAPORU.md).
+Çekirdek, panel, ses ölçümü ve hafıza bellek içi deneme DAW'ı ile test edildi. Temel yazma, geri okuma, geri alma ve efekt ekleme FL Studio 26.2.3 ile tek bilgisayarda, boş bir projede denendi. **Gerçek şarkı projelerinde henüz sınanmadı.** Ayrıntı: [Faz 0 raporu](docs/FAZ-RAPORU.md).
 
 ## Kurulum
 

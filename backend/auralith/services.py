@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -13,11 +15,13 @@ from pydantic import Field
 from . import __version__, update
 from .audio import analysis, mastering, render_qa
 from .core import config as cfg
-from .core.contracts import FeedbackIn, MemoryHit, PreferenceStatus, Strict, new_id
+from .core.contracts import FeedbackIn, MemoryHit, PreferenceStatus, Proposal, Strict, new_id
 from .core.errors import Conflict, Forbidden, Invalid, Unavailable
 from .daw.base import DawAdapter
 from .daw.fake import FakeDaw
 from .daw.gateway import Gateway
+from .library.catalog import Catalog
+from .library.plugins import ROLES
 from .locking import fl_writer
 from .memory.feedback import Feedback
 from .memory.importer import Entry, create_project_card, scan
@@ -62,7 +66,8 @@ def make_daw(config: cfg.Config, home: Path) -> DawAdapter:
 
 
 class Services:
-    def __init__(self, home: Path, *, daw: DawAdapter | None = None, providers: dict[str, Provider] | None = None):
+    def __init__(self, home: Path, *, daw: DawAdapter | None = None, providers: dict[str, Provider] | None = None,
+                 catalog: Catalog | None = None):
         self.home = home
         self.config = cfg.load(home)
         self.db = Database(home / "auralith.db")
@@ -71,7 +76,12 @@ class Services:
         self.daw = daw or make_daw(self.config, home)
         self.gateway = Gateway(self.store, self.daw)
         self.providers = providers if providers is not None else cli_providers(home)
-        self.engine = Engine(self.store, self.gateway, self.providers, lambda: self.config, self.recall)
+        self.library = catalog or Catalog(lambda: self.config)
+        if hasattr(self.daw, "find_effect"):
+            self.daw.find_effect = self.library.effect_preset
+        self.open_folder: Callable[[str], None] = getattr(os, "startfile", lambda p: None)
+        self.engine = Engine(self.store, self.gateway, self.providers, lambda: self.config, self.recall,
+                             self.library)
         self._open_vault()
         self.last_seen = time.time()
         self.stopping = threading.Event()
@@ -90,6 +100,10 @@ class Services:
             "quarterly": lambda: reports.quarterly_report(self.db, self.vault)})
 
     def start(self) -> None:
+        self.library.refresh_soon()
+        self._start_memory()
+
+    def _start_memory(self) -> None:
         self.index.rebuild()  # dizinleme kuralı sürümle değişmiş olabilir
         if self.config.memory.vault_write:
             self.scheduler.start()
@@ -97,6 +111,7 @@ class Services:
     def stop(self) -> None:
         self.stopping.set()
         self.engine.close()
+        self.library.stop()
         self.scheduler.stop()
         if hasattr(self.daw, "close"):
             self.daw.close()
@@ -114,15 +129,23 @@ class Services:
                 raise Invalid("Model adı geçersiz karakter içeriyor.")
         if new.vault_path and not new.vault_path.is_absolute():
             raise Invalid("Vault yolu tam yol olmalı.")
+        lib = new.library
+        if lib.sample_root and lib.sample_root != old.library.sample_root and not (
+                lib.sample_root.is_absolute() and lib.sample_root.is_dir()):
+            raise Invalid("Ses klasörü bulunamadı; var olan bir klasörün tam yolunu yaz.")
+        if any(r not in ROLES for r in lib.plugin_roles.values()):
+            raise Invalid("Bilinmeyen plugin işlevi.")
         cfg.save(self.home, new)
         self.config = new
         if hasattr(self.daw, "project_file"):
             with self.gateway.lock:
                 self.daw.project_file = new.daw.project_file
+        if lib.sample_root != old.library.sample_root:
+            self.library.refresh_soon()
         if (new.vault_path, new.memory) != (old.vault_path, old.memory):
             self.scheduler.stop()
             self._open_vault()
-            self.start()
+            self._start_memory()
 
     def provider_status(self) -> list[dict]:
         """CLI durum komutları yavaştır; 60 saniye saklanır, ilk istek bekletilmez."""
@@ -218,6 +241,17 @@ class Services:
         r = create_project_card(self.vault, entry, {**answers, "technical": technical})
         self.index.reindex()
         return {"note": r.path.relative_to(self.vault.root).as_posix(), "conflict": r.conflict}
+
+    def kit(self, run_id: str) -> dict:
+        run = self.store.run(run_id)
+        if not run["plan"]:
+            raise Conflict("Bu çalışmada ses seçimi yok.")
+        out = self.library.make_kit(f"Kit {run['start_at'][:10]} {run_id[-6:]}", Proposal(**run["plan"]["proposal"]))
+        try:
+            self.open_folder(out["path"])
+        except OSError:
+            log.exception("klasör açılamadı")  # yol panelde de görünür
+        return out
 
     # --- güncelleme ---------------------------------------------------------
     def watch_updates(self) -> None:

@@ -22,6 +22,7 @@ class Bridge:
                                     slide=True, porta=False, muted=False, pitchofs=7, release=.4, fcut=.6, fres=.3)]}
         self.lie = False
         self.asleep = False
+        self.shown_as = "Pro-Q 3 (FabFilter)"
 
     def is_connected(self):
         return self.up and not self.asleep
@@ -46,6 +47,9 @@ class Bridge:
             self.tempo = p["bpm"]
         elif action == "patterns.rename":
             self.pats[p["index"]] = p["name"]
+        elif action == "mixer.loadEffect":
+            slots = self.mx[p["track"]]["slots"]
+            slots.append({"slot": len(slots), "name": self.shown_as})
         else:
             row = (self.ch[p["index"]] if area == "channels" else self.mx[p["track"]])
             key, arg = {"setVolume": ("volume", "volume"), "setVolumeDb": ("volume_db", "db"), "setPan": ("pan", "pan"),
@@ -393,3 +397,35 @@ def test_tiny_user_edit_is_seen_and_kept(fl):
     go = planned(gw, TEMPO, {"type": "set_mixer_volume", "track": 2, "volume_db": -1})
     after(b, "transport.setTempo", lambda: b.ch[1].update(pan=0.015))
     assert go().status == "needs_human" and b.ch[1]["pan"] == 0.015
+
+
+# --- efekt yükleme ---
+EFFECT = {"type": "load_effect", "track": 1, "plugin": "Pro-Q 3"}
+
+
+@pytest.fixture
+def fx(fl, tmp_path):
+    preset = tmp_path / "Pro-Q 3.fst"
+    preset.write_bytes(b"x")
+    fl[1].daw.fl_dir = tmp_path
+    fl[1].daw.find_effect = lambda name: preset if name == "Pro-Q 3" else None
+    return fl
+
+
+def test_effect_is_loaded_and_read_back_under_fl_own_name(fx):
+    b, gw, _ = fx
+    out = planned(gw, EFFECT, TEMPO)()
+    assert out.status == "applied" and gw.daw.snapshot().mixer[1].plugins == [b.shown_as] and b.tempo == 150
+
+
+def test_failure_after_effect_tells_the_user_what_to_remove(fx):
+    b, gw, _ = fx
+    real = b.call
+    b.call = lambda action, **p: {"ok": False, "error": "x"} if action == "transport.setTempo" else real(action, **p)
+    out = planned(gw, EFFECT, TEMPO)()
+    assert out.status == "needs_human" and "elle kaldır" in out.message and b.shown_as in out.message
+
+
+def test_effect_missing_from_fl_database_changes_nothing(fx):
+    b, gw, _ = fx
+    assert planned(gw, {**EFFECT, "plugin": "Yok"})().status == "restored" and not b.mx[1]["slots"]

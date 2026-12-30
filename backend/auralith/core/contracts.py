@@ -77,7 +77,7 @@ class Capability(Strict):
 CAPABILITY_NAMES = (
     "project.read", "tempo.write", "transport", "pianoroll.write", "pianoroll.read",
     "pattern.write", "playlist.write", "channel.write", "mixer.write", "mixer.routing",
-    "plugin.read", "plugin.write", "sample.load", "audio.capture", "render",
+    "plugin.read", "plugin.write", "plugin.load", "sample.load", "audio.capture", "render",
     "checkpoint", "restore", "manual_change_detection",
 )
 
@@ -200,9 +200,17 @@ class WriteNotes(Strict):
     notes: list[Note] = Field(max_length=2000)
 
 
+class LoadEffect(Strict):
+    """Kurulu bir efekti mixer kanalının ilk boş yuvasına ekler. FL API'si efekt kaldıramaz."""
+    type: Literal["load_effect"] = "load_effect"
+    track: int = Field(ge=0)
+    plugin: str = Field(min_length=1, max_length=200, description="Kurulu efekt listesindeki tam ad")
+
+
 Operation = Annotated[
     SetTempo | SetChannelVolume | SetChannelPan | SetChannelMute | RenameChannel | RouteChannel
-    | SetMixerVolume | SetMixerPan | SetMixerMute | RenameMixerTrack | CreatePattern | WriteNotes,
+    | SetMixerVolume | SetMixerPan | SetMixerMute | RenameMixerTrack | CreatePattern | WriteNotes
+    | LoadEffect,
     Field(discriminator="type"),
 ]
 
@@ -215,6 +223,7 @@ REQUIRED_CAPABILITY = {
     "set_mixer_volume": "mixer.write", "set_mixer_pan": "mixer.write",
     "set_mixer_mute": "mixer.write", "rename_mixer_track": "mixer.write",
     "create_pattern": "pattern.write", "write_notes": "pianoroll.write",
+    "load_effect": "plugin.load",
 }
 
 
@@ -233,10 +242,18 @@ class Budget(Strict):
     max_seconds: int = Field(default=900, ge=5, le=7200)
 
 
+class SamplePick(Strict):
+    """Kullanıcının kütüphanesinden önerilen ses."""
+    id: str = Field(max_length=40)
+    use: str = Field(min_length=1, max_length=60)
+    name: str = Field(default="", max_length=300)  # sunucu doldurur
+
+
 class Proposal(Strict):
     """Ajanın tek çıktısı."""
     summary: str = Field(min_length=1, max_length=4000)
     operations: list[Operation] = Field(default_factory=list, max_length=200)
+    samples: list[SamplePick] = Field(default_factory=list, max_length=32)
     evidence: list[str] = Field(default_factory=list, max_length=50)
     uncertainties: list[str] = Field(default_factory=list, max_length=50)
     verification_plan: list[str] = Field(default_factory=list, max_length=50)
