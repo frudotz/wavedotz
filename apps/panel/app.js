@@ -889,9 +889,10 @@ async function refreshPendingProviders() {
 function showWelcome(config) {
   const section = $("welcome");
   const close = () => {
-    section.hidden = true;
+    section.close();
     $("promptInput").focus();
   };
+  section.addEventListener("cancel", () => applyTheme(state.config?.ui?.theme));
   renderWelcome(section, {
     config,
     onSkip: () => {

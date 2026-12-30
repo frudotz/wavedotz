@@ -151,8 +151,8 @@ class Widget:
         self.icon = self.w.u.GetAncestor(wintypes.HWND(r.winfo_id()), 2)
         # tıklanınca FL'nin odağını almaz, görev çubuğunda görünmez
         self.w.u.SetWindowLongW(self.icon, -20, self.w.u.GetWindowLongW(self.icon, -20) | 0x08000000 | 0x80)
-        self.asked = self._asked()
-        if panel:
+        if self._asked() or panel:  # Başlat menüsünden açma isteği tam bu sırada gelmiş olabilir
+            self.with_fl = False
             self.toggle()
         r.after(200, self._tick)
 
@@ -224,11 +224,15 @@ class Widget:
         self.shown, self.front, self.hold = True, None, self.w.u.GetForegroundWindow()
 
     # --- döngü --------------------------------------------------------------------
-    def _asked(self) -> float:
+    def _asked(self) -> bool:
+        """Paneli gösterme isteği: dosya görülünce silinir. Eskisi, açılamamış bir denemeden kalmıştır."""
+        f = self.home / SHOW
         try:
-            return (self.home / SHOW).stat().st_mtime
+            fresh = time.time() - f.stat().st_mtime < 60
+            f.unlink()
+            return fresh
         except OSError:
-            return 0
+            return False
 
     def _tick(self) -> None:
         if read_link(self.home) != self.link:  # servis kapandı ya da yeniden başladı
@@ -246,8 +250,8 @@ class Widget:
                 self._drop()  # tarayıcı açılamadı; sonraki tıklama yeniden denesin
         elif self.panel and not self._alive():  # kullanıcı pencereyi X ile kapattı
             self.panel, self.shown = None, False
-        if self._asked() != self.asked:
-            self.asked, self.with_fl = self._asked(), False
+        if self._asked():
+            self.with_fl = False
             if not self.shown:
                 self.toggle()
         self._stack()
