@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import logging
 import threading
@@ -9,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
@@ -17,7 +18,8 @@ from .. import __version__
 from ..audio import ab, mastering
 from ..core.config import Config
 from ..core.contracts import TERMINAL, FeedbackIn, RunRequest, Strict
-from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, NotFound
+from ..core.errors import AuralithError, ConfigChanged, Conflict, Forbidden, Invalid, NotFound
+from ..library.samples import MEDIA as SAMPLE_MEDIA
 from ..services import CardIn, Services
 
 PROTOCOL = 1
@@ -66,6 +68,10 @@ def fail(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status)
 
 
+def config_tag(c: Config) -> str:
+    return '"' + hashlib.sha256(c.model_dump_json().encode()).hexdigest()[:20] + '"'
+
+
 def create_app(s: Services, token: str) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -76,6 +82,7 @@ def create_app(s: Services, token: str) -> FastAPI:
     app = FastAPI(title="Auralith", version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
     closing = threading.Event()
+    config_lock = threading.Lock()
     app.state.closing = closing
 
     @app.middleware("http")
@@ -273,15 +280,21 @@ def create_app(s: Services, token: str) -> FastAPI:
         return s.preferences.review(pid, b.decision)
 
     @app.get("/v1/config", **v1)
-    def get_config():
-        return s.config
+    def get_config(response: Response):
+        config = s.config
+        response.headers["ETag"] = config_tag(config)
+        return config
 
     @app.put("/v1/config", **v1)
-    def put_config(c: Config):
-        if s.store.active_run():
-            raise Conflict("Çalışma sürerken ayar değişmez; önce durdur ya da bitmesini bekle.")
-        s.set_config(c)
-        return s.config
+    def put_config(c: Config, response: Response, if_match: str | None = Header(default=None)):
+        with config_lock:
+            if s.store.active_run():
+                raise Conflict("Çalışma sürerken ayar değişmez; önce durdur ya da bitmesini bekle.")
+            if if_match and if_match != config_tag(s.config):
+                raise ConfigChanged("Ayarlar başka bir pencerede değişti. Yenile ve değişikliğini yeniden yap.")
+            s.set_config(c)
+            response.headers["ETag"] = config_tag(s.config)
+            return s.config
 
     @app.get("/v1/update", **v1)
     def update_status():
@@ -304,6 +317,36 @@ def create_app(s: Services, token: str) -> FastAPI:
             raise NotFound("Sağlayıcı bulunamadı.")
         p.open_login()
         return {"ok": True}
+
+    @app.get("/v1/library", **v1)
+    def library():
+        return s.library.status()
+
+    @app.post("/v1/library/scan", status_code=202, **v1)
+    def library_scan():
+        s.library.refresh_soon()
+        return s.library.status()
+
+    @app.get("/v1/library/samples", **v1)
+    def library_samples(q: str = Query(default="", max_length=200), type: str = "",
+                        limit: int = Query(default=50, ge=1, le=500)):
+        return s.library.search(q, type, limit)
+
+    @app.get("/v1/library/samples/{sid}/audio", **v1)
+    def library_audio(sid: str):
+        f = s.library.file(sid)
+        if f.suffix.lower() not in SAMPLE_MEDIA:
+            raise Invalid("Tarayıcı bu biçimi çalamıyor; FL Studio'da dinle.")
+        return FileResponse(f, media_type=SAMPLE_MEDIA[f.suffix.lower()])
+
+    @app.get("/v1/library/plugins", **v1)
+    def library_plugins():
+        return [{"name": p.name, "kind": p.kind, "external": p.external, "vendor": p.vendor, "role": p.role,
+                 "source": p.source} for p in s.library.plugins()]
+
+    @app.post("/v1/runs/{rid}/kit", **v1)
+    def kit(rid: str):
+        return s.kit(rid)
 
     @app.get("/v1/usage", **v1)
     def usage():

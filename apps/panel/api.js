@@ -69,8 +69,13 @@ async function parseErrorBody(response) {
   return { code: "http_error", message: defaultStatusMessage(response.status) };
 }
 
-export async function request(path, { method = "GET", body, auth = true, signal } = {}) {
+// Config object -> version (ETag) it was read at
+const configTags = new WeakMap();
+export const configTag = (config) => configTags.get(config) || "";
+
+export async function request(path, { method = "GET", body, auth = true, signal, ifMatch } = {}) {
   const headers = { Accept: "application/json" };
+  if (ifMatch) headers["If-Match"] = ifMatch;
   if (auth && authToken) {
     headers["X-Auralith-Token"] = authToken;
   }
@@ -97,7 +102,10 @@ export async function request(path, { method = "GET", body, auth = true, signal 
   if (response.status === 204) return null;
   const text = await response.text();
   if (!text) return null;
-  return JSON.parse(text);
+  const data = JSON.parse(text);
+  const tag = path === "/v1/config" ? response.headers.get("ETag") : "";
+  if (tag) configTags.set(data, tag);
+  return data;
 }
 
 export async function fetchBlob(path, { signal } = {}) {
@@ -193,11 +201,28 @@ export const api = {
       body: { decision },
     }),
   getConfig: () => request("/v1/config"),
-  saveConfig: (config) => request("/v1/config", { method: "PUT", body: config }),
+  saveConfig: async (config, ifMatch) => {
+    if (!ifMatch) throw new ApiError("Ayar sürümü bilinmiyor. Yenile ve yeniden dene.", { code: "config_changed" });
+    return request("/v1/config", { method: "PUT", body: config, ifMatch });
+  },
   getUpdateStatus: () => request("/v1/update"),
   checkUpdate: () => request("/v1/update/check", { method: "POST", body: {} }),
   installUpdate: () =>
     request("/v1/update/install", { method: "POST", body: { confirm: true } }),
+  getLibrary: () => request("/v1/library"),
+  scanLibrary: () => request("/v1/library/scan", { method: "POST", body: {} }),
+  listLibrarySamples: (q = "", type = "", limit = 50) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (type) params.set("type", type);
+    if (limit) params.set("limit", String(limit));
+    return request(`/v1/library/samples?${params.toString()}`);
+  },
+  librarySampleAudioBlob: (sampleId, signal) =>
+    fetchBlob(`/v1/library/samples/${encodeURIComponent(sampleId)}/audio`, { signal }),
+  listLibraryPlugins: () => request("/v1/library/plugins"),
+  openRunKit: (runId) =>
+    request(`/v1/runs/${encodeURIComponent(runId)}/kit`, { method: "POST", body: {} }),
   loginProvider: (providerId) =>
     request(`/v1/providers/${encodeURIComponent(providerId)}/login`, {
       method: "POST",

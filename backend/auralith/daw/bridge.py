@@ -53,7 +53,7 @@ def remove(pairs: list[tuple[Path, Path]] | None = None) -> list[str]:
 def check(daw) -> list[str]:
     """FL'ye yazmaz."""
     if not daw.connected():
-        return ["Bağlantı yok. FL Studio açık mı, MIDI girişinde 'fLMCP Bridge' seçili mi, loopMIDI portu 'fLMCP' var mı?"]
+        return ["Bağlantı yok. FL Studio açık mı, MIDI girişinde 'fLMCP Bridge' seçili mi, loopMIDI çalışıyor ve 'fLMCP' portu var mı?"]
     s = daw.snapshot()
     return [f"Bağlı. Tempo {s.tempo_bpm}, {len(s.channels)} kanal, {len(s.mixer)} mixer kanalı, {len(s.patterns)} pattern.",
             f"Proje dosyası: {s.path or 'bulunamadı (kaydedilmemiş, aynı adda birden çok dosya ya da birden çok FL açık)'}",

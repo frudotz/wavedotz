@@ -147,12 +147,12 @@ class Gateway:
                 key = f"{plan.id}:{n}"
                 expected, d = ops.simulate(state, op)
                 self.store.journal(key, plan, n, d["before"])
-                error, actual = "", None
+                error, actual, written = "", None, None
                 try:
                     try:
                         target = f"{getattr(op, 'pattern', None)}:{getattr(op, 'channel', None)}"
                         written = self.daw.apply(op, notes.get(target))
-                        if written:
+                        if written and op.type == "write_notes":
                             notes[target] = written
                     except DawDisconnected:
                         raise
@@ -169,9 +169,11 @@ class Gateway:
                     self.store.journal_end(key, "unknown", error="proje değişti")
                     return Outcome("needs_human", base, done, "Çalışma sırasında başka bir proje açıldı ya da proje "
                                    "farklı kaydedildi; yazma durdu. Son işlemin sonucu bilinmiyor.")
+                expected = ops.settle(state, op, expected, actual, written)
                 wrong = ops.mismatches(expected, actual)
                 foreign = ops.foreign_changes(state, expected, actual)
                 if error or wrong or foreign:
+                    failure = error
                     error = error or "Geri okuma beklenen sonucu vermedi: " + "; ".join((wrong or foreign)[:3])
                     self.store.journal_end(key, "failed", error=error)
                     emit("operation.failed", op=op.type, target=d["target"], message=error)
@@ -179,8 +181,10 @@ class Gateway:
                         rev = self.store.add_revision(project_id, actual, "Çalışma sırasında elle değişiklik")
                         emit("manual_change.detected", revision=rev["number"],
                              message="Çalışma sırasında elle değişiklik yapıldı; yazma durdu.")
-                        return Outcome("needs_human", rev, done, "Çalışma sırasında projeyi elle değiştirdin. "
-                                       "Değişikliğin korunuyor; kalan işlemler yapılmadı.", foreign[:5])
+                        said = f"İşlem başarısız oldu: {failure} Projede beklenmeyen bir değişiklik de var, geri alma " \
+                               "yapılmadı; FL'de kontrol et." if failure else \
+                            "Çalışma sırasında projeyi elle değiştirdin. Değişikliğin korunuyor; kalan işlemler yapılmadı."
+                        return Outcome("needs_human", rev, done, said, foreign[:5])
                     return self._roll_back(project_id, base, actual, error, emit)
                 state, done = actual, done + 1
                 self.store.journal_end(key, "applied", d["after"])
@@ -210,7 +214,7 @@ class Gateway:
         except Exception as e:
             return Outcome("needs_human", base, 0,
                            "İşlem başarısız oldu ve proje kendiliğinden geri alınamadı. "
-                           f"Sağlam kopya: {path}", [why, str(e)])
+                           f"{e} Sağlam kopya: {path}", [why, str(e)])
         emit("restore.completed", revision=base["number"], message="Proje işlem öncesine döndü.")
         return Outcome("restored", base, 0, "İşlem başarısız oldu; proje öncesine döndü.", [why])
 

@@ -1,0 +1,146 @@
+import socket
+from types import SimpleNamespace
+
+import pytest
+
+from auralith.widget import ICONS, NOTOPMOST, TOPMOST, Widget, listening, place
+
+
+def test_panel_opens_under_icon_and_stays_on_screen():
+    area = (0, 0, 2560, 1400)
+    assert place((2492, 110, 48), (440, 760), area) == (2100, 166, 440, 760)
+    assert place((10, 1300, 48), (440, 760), area) == (0, 640, 440, 760)
+    assert place((-500, 50, 48), (440, 2000), (-1920, 0, 0, 1040)) == (-892, 0, 440, 1040)
+
+
+FL, PANEL, ICON, OTHER, TASKBAR = 10, 20, 30, 40, 50
+
+
+class FakeWindows:
+    def __init__(self):
+        self.fg, self.orders, self.icon_visible, self.u = FL, [], None, self
+        self.owners, self.posted = {FL: 1, PANEL: 2}, []
+
+    def GetForegroundWindow(self):
+        return self.fg
+
+    def ShowWindow(self, hwnd, how):
+        if hwnd == ICON:
+            self.icon_visible = how != 0
+
+    def PostMessageW(self, hwnd, *_):
+        self.posted.append(hwnd)
+
+    def IsWindow(self, hwnd):
+        return True
+
+    def fl(self):
+        return FL
+
+    def pid(self, hwnd):
+        return self.owners.get(hwnd, 99)
+
+    def topmost(self, hwnd):
+        return hwnd == TASKBAR
+
+    def order(self, hwnd, after):
+        self.orders.append((hwnd, after))
+
+
+@pytest.fixture
+def widget():
+    w = Widget.__new__(Widget)
+    w.w, w.panel, w.icon, w.shown, w.front, w.hold = FakeWindows(), PANEL, ICON, True, None, None
+    w.service = SimpleNamespace(pid=2, poll=lambda: None, terminate=lambda: w.ended.append(2),
+                                wait=lambda _: None)
+    w.ended, w.root = [], SimpleNamespace(destroy=lambda: None)
+    return w
+
+
+def test_panel_stays_above_fl_when_fl_is_clicked(widget):
+    widget._stack()
+    assert widget.w.icon_visible and widget.w.orders[-1] == (PANEL, TOPMOST)
+
+
+def test_panel_goes_behind_another_program(widget):
+    widget.w.fg = OTHER
+    widget._stack()
+    assert not widget.w.icon_visible and widget.w.orders == [(PANEL, NOTOPMOST), (PANEL, OTHER)]
+
+
+def test_panel_does_not_join_topmost_band_of_the_taskbar(widget):
+    widget.w.fg = TASKBAR
+    widget._stack()
+    assert widget.w.orders == [(PANEL, NOTOPMOST)]
+
+
+def test_panel_opened_on_request_stays_until_user_switches(widget):
+    widget.w.fg = widget.hold = OTHER
+    widget._stack()
+    assert widget.w.orders[-1] == (PANEL, TOPMOST)
+    widget.w.fg = TASKBAR
+    widget._stack()
+    assert widget.w.orders[-1] == (PANEL, NOTOPMOST)
+
+
+def test_dead_service_is_noticed():
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        link = {"port": s.getsockname()[1]}
+        assert listening(link)
+    assert not listening(link)
+
+
+def test_icons_are_shipped():
+    from pathlib import Path
+
+    import auralith
+    assert all((Path(auralith.__file__).parent / "icons" / f"{n}.png").is_file() for n in ICONS)
+
+
+def test_reused_window_number_is_not_ours(widget):
+    widget.w.owners[PANEL] = 77
+    widget.close()
+    assert widget.w.posted == []
+
+
+def test_browser_without_a_window_is_ended_with_the_icon(widget):
+    widget.panel = None
+    widget.close()
+    assert widget.ended == [2] and not widget.shown
+
+
+def test_browser_opens_when_the_small_window_cannot(tmp_path, monkeypatch):
+    from auralith import __main__ as cli, widget as module
+    opened = []
+
+    def broken(_):
+        raise OSError("x")
+    monkeypatch.setattr(module, "spawn", broken)
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    cli.show(tmp_path, {"port": 1, "token": "t"}, False)
+    assert opened == ["http://127.0.0.1:1/#t=t"]
+
+
+def test_click_after_window_was_closed_opens_a_new_one(widget, monkeypatch, tmp_path):
+    from auralith import widget as module
+    started = []
+    monkeypatch.setattr(module, "browser", lambda: tmp_path / "msedge.exe")
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: started.append(a) or "yeni")
+    widget.panel, widget.shown, widget.home, widget.link = None, False, tmp_path, {"port": 1, "token": "t"}
+    widget.service.wait = lambda _: None
+    widget.toggle()
+    assert widget.ended == [2] and started and widget.service == "yeni" and widget.shown
+    widget.service = SimpleNamespace(poll=lambda: None)
+    widget.toggle()  # açılırken ikinci tıklama yeni süreç başlatmaz
+    assert len(started) == 1
+
+
+def test_browser_that_refuses_to_end_is_not_abandoned(widget, monkeypatch):
+    from auralith import widget as module
+
+    def slow(_):
+        raise module.subprocess.TimeoutExpired("msedge", 3)
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: pytest.fail("ikinci süreç açıldı"))
+    widget.panel, widget.shown, widget.service.wait = None, False, slow
+    widget.toggle()
+    assert widget.service and not widget.shown

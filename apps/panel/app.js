@@ -57,6 +57,97 @@ const runOrder = []; // chronological runIds (oldest -> newest)
 const runNodes = new Map(); // runId -> DOM node
 let streamController = null;
 
+// Single shared audio preview player for recommended kit samples
+const sampleAudioEl = new Audio();
+const sampleAudio = {
+  playingId: "",
+  loadingId: "",
+  blobUrl: null,
+  abort: null,
+  errorRunId: "",
+  error: "",
+};
+
+function stopSampleAudio() {
+  if (sampleAudio.abort) {
+    sampleAudio.abort.abort();
+    sampleAudio.abort = null;
+  }
+  sampleAudioEl.pause();
+  sampleAudioEl.removeAttribute("src");
+  sampleAudioEl.load();
+  if (sampleAudio.blobUrl) {
+    try {
+      URL.revokeObjectURL(sampleAudio.blobUrl);
+    } catch {
+      // Ignore
+    }
+    sampleAudio.blobUrl = null;
+  }
+  sampleAudio.playingId = "";
+  sampleAudio.loadingId = "";
+}
+
+sampleAudioEl.addEventListener("ended", () => {
+  stopSampleAudio();
+  renderLog();
+});
+
+window.addEventListener("pagehide", stopSampleAudio);
+window.addEventListener("beforeunload", stopSampleAudio);
+
+async function handlePlaySample(item, sample) {
+  if (sampleAudio.playingId === sample.id) {
+    stopSampleAudio();
+    renderLog();
+    return;
+  }
+  stopSampleAudio();
+  sampleAudio.loadingId = sample.id;
+  sampleAudio.errorRunId = "";
+  sampleAudio.error = "";
+  const ac = new AbortController();
+  sampleAudio.abort = ac;
+  renderLog();
+
+  try {
+    const blob = await api.librarySampleAudioBlob(sample.id, ac.signal);
+    if (ac.signal.aborted) return;
+    const url = URL.createObjectURL(blob);
+    sampleAudio.blobUrl = url;
+    sampleAudio.loadingId = "";
+    sampleAudio.playingId = sample.id;
+    sampleAudioEl.src = url;
+    await sampleAudioEl.play();
+  } catch (err) {
+    if (err?.name === "AbortError") return;
+    stopSampleAudio();
+    sampleAudio.errorRunId = item.run.id;
+    sampleAudio.error = err.message || "Ses oynatılamadı.";
+  } finally {
+    if (sampleAudio.abort === ac) sampleAudio.abort = null;
+    if (sampleAudio.loadingId === sample.id) sampleAudio.loadingId = "";
+    renderLog();
+  }
+}
+
+async function handleOpenKit(item) {
+  if (item.kit.busy) return;
+  item.kit.busy = true;
+  item.kit.error = "";
+  renderLog();
+  try {
+    const res = await api.openRunKit(item.run.id);
+    item.kit.path = res?.path || "";
+    item.kit.files = Array.isArray(res?.files) ? res.files : [];
+  } catch (err) {
+    item.kit.error = err.message || "Kit klasörü açılamadı.";
+  } finally {
+    item.kit.busy = false;
+    renderLog();
+  }
+}
+
 function isActiveRunRunning() {
   if (!state.activeRunId) return false;
   const item = runItems.get(state.activeRunId);
@@ -403,6 +494,8 @@ function renderLog({ forceScroll = false } = {}) {
     onPlanDecision: handlePlanDecision,
     onSubmitFeedback: handleSubmitFeedback,
     onOpenMemory: () => sheetManager.open("memory", $("memoryBtn")),
+    onPlaySample: handlePlaySample,
+    onOpenKit: handleOpenKit,
   };
 
   const providerLabel = (id) => {
@@ -421,6 +514,7 @@ function renderLog({ forceScroll = false } = {}) {
         isLatestFinished: id === latestFinishedId,
         activeRevisionId: state.project?.active_revision_id || null,
         providerLabel,
+        sampleAudio,
       },
       handlers,
     );
@@ -945,6 +1039,7 @@ sheetManager = createSheetManager({
       section: $("settingsSheet"),
       button: $("settingsBtn"),
       onOpen: () => settingsCtrl.open(),
+      onClose: () => settingsCtrl.close(),
     },
   },
 });

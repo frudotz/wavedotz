@@ -252,3 +252,12 @@ def test_backup_with_empty_custom_vault_does_not_point_back(studio, tmp_path):
     maintenance.restore(home, archive)
     from auralith.core import config
     assert config.load(home).vault_path is None
+
+
+def test_local_paths_in_errors_do_not_reach_the_next_prompt(studio):
+    st = studio(TEMPO)
+    run = st.run()
+    with st.s.db.tx() as c:
+        c.execute("UPDATE runs SET status='awaiting_human', summary='Sağlam kopya: C:\\gizli\\a.flp' WHERE id=?", (run["id"],))
+    st.run("devam")
+    assert "gizli" not in st.model.prompts[-1] and "yarım kaldı" in st.model.prompts[-1]

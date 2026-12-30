@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from auralith.api.app import create_app
+from auralith.library.catalog import Catalog
 from auralith.providers.fake import FakeProvider
 from auralith.services import Services
 
@@ -13,7 +14,9 @@ TOKEN = "test-token"
 class Studio:
     def __init__(self, home, *answers, **providers):
         self.model = FakeProvider(*answers, id="agy")
-        self.s = Services(home, providers={"agy": self.model, **providers})
+        self.s = Services(home, providers={"agy": self.model, **providers}, catalog=Catalog(
+            lambda: self.s.config, default_root=home / "sesler", database=home / "pluginler", kits=home / "kitler"))
+        self.s.open_folder = lambda p: None
         self.s.engine.retry_wait = 0.01
         self.http = TestClient(create_app(self.s, TOKEN), base_url="http://127.0.0.1",
                                headers={"X-Auralith-Token": TOKEN})

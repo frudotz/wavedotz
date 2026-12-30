@@ -198,3 +198,125 @@ def test_relative_home_becomes_absolute(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AURALITH_HOME", "veri")
     assert data_dir() == tmp_path / "veri"
+
+
+# --- üçüncü inceleme (2026-12-30) ---
+def test_content_staged_during_update_is_kept(repos, monkeypatch):
+    up, me = repos
+    real = update.Repo._merge
+
+    def merge(self, *a):
+        (me / "a.txt").write_text(BASE + "sonradan", encoding="utf-8")
+        git(me, "add", "a.txt")
+        (me / "a.txt").write_text(BASE, encoding="utf-8")
+        return real(self, *a)
+    monkeypatch.setattr(update.Repo, "_merge", merge)
+    with pytest.raises(update.UpdateError, match="staged"):
+        install(up, me)
+    assert "sonradan" in git(me, "show", ":a.txt")
+
+
+@pytest.mark.parametrize("case", ["lock", "commit"])
+def test_failed_switch_keeps_head_and_files_together(repos, monkeypatch, case):
+    up, me = repos
+    old, real, seen = git(me, "rev-parse", "HEAD"), update.Repo.run, []
+
+    def run(self, *args, **k):
+        if args[:2] == ("update-ref", "-m") and case == "lock":
+            (me / ".git/HEAD.lock").write_text("")
+            raise update.GitTimeout("yanıt yok")
+        if args[:2] == ("update-ref", "-m"):
+            seen.append(git(me, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "kullanıcı"))
+            git(me, "update-ref", "HEAD", seen[0])
+        return real(self, *args, **k)
+    monkeypatch.setattr(update.Repo, "run", run)
+    with pytest.raises(update.UpdateError):
+        install(up, me)
+    assert git(me, "rev-parse", "HEAD") == (seen[0] if seen else old)
+    assert (me / "a.txt").read_text(encoding="utf-8") == BASE and git(me, "status", "--porcelain") == ""
+
+
+def test_second_launch_does_not_start_a_second_install(tmp_path, monkeypatch):
+    from auralith import __main__ as cli
+    spawned = []
+    (tmp_path / "config.yaml").write_text("updates: {auto_install: true}")
+    update.write_state(tmp_path, latest="v9.0.0")
+    monkeypatch.setattr(update, "unsupported", lambda: "")
+    monkeypatch.setattr(update, "spawn", lambda *a: spawned.append(a))
+    assert cli.auto_update(tmp_path, []) and cli.auto_update(tmp_path, []) and len(spawned) == 1
+
+
+# --- dördüncü inceleme (2026-12-30) ---
+@pytest.mark.parametrize("when", [("diff", "--name-only"), ("update-ref", "-m")])
+def test_nothing_can_be_staged_while_files_are_switched(repos, monkeypatch, when):
+    up, me = repos
+    real, tried = update.Repo.run, []
+
+    def run(self, *args, **k):
+        if args[:2] == when and (me / ".git/index.lock").exists():
+            (me / "README.md").write_text("özel", encoding="utf-8")
+            r = subprocess.run(["git", "-C", str(me), "add", "README.md"], capture_output=True)
+            (me / "README.md").unlink()
+            tried.append(r.returncode)
+        return real(self, *args, **k)
+    monkeypatch.setattr(update.Repo, "run", run)
+    install(up, me)
+    assert tried and all(tried)  # git kilidi yüzünden reddedildi: kullanıcı görür, sessiz kayıp olmaz
+    assert not (me / ".git/index.lock").exists() and git(me, "status", "--porcelain") == ""
+
+
+def test_running_git_command_stops_update(repos):
+    up, me = repos
+    head = git(me, "rev-parse", "HEAD")
+    (me / ".git/index.lock").write_text("")
+    with pytest.raises(update.UpdateError, match="index.lock"):
+        install(up, me)
+    assert (me / ".git/index.lock").exists() and git(me, "rev-parse", "HEAD") == head
+
+
+def test_failed_start_of_installer_is_retried(tmp_path, monkeypatch):
+    from auralith import __main__ as cli
+    (tmp_path / "config.yaml").write_text("updates: {auto_install: true}")
+    update.write_state(tmp_path, latest="v9.0.0")
+    monkeypatch.setattr(update, "unsupported", lambda: "")
+
+    def broken(*_):
+        raise OSError("başlatılamadı")
+    monkeypatch.setattr(update, "spawn", broken)
+    with pytest.raises(OSError):
+        cli.auto_update(tmp_path, [])
+    assert not update.read_state(tmp_path)["installing"]
+
+
+def test_staged_content_edited_again_during_switch_is_backed_up(repos, monkeypatch):
+    up, me = repos
+    real_merge, real_run = update.Repo._merge, update.Repo.run
+
+    def merge(self, *a):
+        out = real_merge(self, *a)
+        (me / "not.txt").write_text("v1", encoding="utf-8")
+        git(me, "add", "not.txt")
+        return out
+
+    def run(self, *args, **k):
+        if args[:2] == ("update-ref", "-m"):
+            (me / "not.txt").write_text("v2", encoding="utf-8")
+        return real_run(self, *args, **k)
+    monkeypatch.setattr(update.Repo, "_merge", merge)
+    monkeypatch.setattr(update.Repo, "run", run)
+    install(up, me)
+    ref = git(me, "for-each-ref", "--format=%(refname)", "refs/auralith/yedek/*-staged-*").splitlines()[0]
+    assert git(me, "show", f"{ref}:not.txt") == "v1" and (me / "not.txt").read_text(encoding="utf-8") == "v2"
+
+
+def test_lock_taken_by_another_git_after_the_swap_is_left_alone(repos, monkeypatch):
+    up, me = repos
+    real, lock = update.os.replace, me / ".git/index.lock"
+
+    def replace(a, b):
+        real(a, b)
+        if str(a).endswith("index.lock"):
+            lock.write_text("başkası")
+    monkeypatch.setattr(update.os, "replace", replace)
+    install(up, me)
+    assert lock.read_text() == "başkası"

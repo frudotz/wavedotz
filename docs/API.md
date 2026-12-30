@@ -36,11 +36,17 @@
 | GET /v1/memory/search?q=&genre= | | `[MemoryHit]` |
 | GET /v1/memory/preferences | | `[Preference]` |
 | POST /v1/memory/preferences/{id}/review | `{decision:"confirm"\|"reject"\|"deprecate"}` | `Preference` |
-| GET /v1/config | | `Config` |
-| PUT /v1/config | `Config` | `Config` |
+| GET /v1/config | | `Config`; `ETag` başlığı ayar sürümüdür |
+| PUT /v1/config | `Config`; isteğe bağlı `If-Match` | `Config`; sürüm eskiyse 409 `config_changed` |
 | GET /v1/update | | `{current, latest, available, checked_at, unsupported, result:{ok,tag,message,at}\|null}`; `unsupported` doluysa neden kurulamadığı |
 | POST /v1/update/check | `{}` | GitHub etiketlerini şimdi sorar, aynı yanıt |
 | POST /v1/update/install | `{confirm:true}` | `{installing, backup}` (202). Servis kapanır, güncellenir, panel yeni sekmede açılır |
+| GET /v1/library | | `{sample_root, default_root, exists, scanning, count, truncated, types:{tür:adet}, type_labels:{tür:ad}, plugins, external_plugins, role_labels:{işlev:ad}}`; `sample_root` etkin klasör |
+| POST /v1/library/scan | `{}` | Klasörü ve plugin kayıtlarını yeniden okur, aynı yanıt (202). `scanning` bitene kadar yokla |
+| GET /v1/library/samples?q=&type=&limit= | | `[{id, name, folder, type, bpm, playable}]`; `playable:false` tarayıcıda çalmaz |
+| GET /v1/library/samples/{id}/audio | | Ses dosyası (fetch + blob) |
+| GET /v1/library/plugins | | `[{name, kind:"effect"\|"generator", external, vendor, role, source:"user"\|"name"\|"fl"\|"unknown"}]` |
+| POST /v1/runs/{id}/kit | `{}` | `plan.proposal.samples` doluysa seslerin kopyasını tek klasöre koyar ve klasörü açar: `{path, files:[ad]}` |
 | POST /v1/providers/{id}/login | `{}` | `{ok:true}`; CLI'ın kendi giriş penceresi |
 | GET /v1/usage | | `[{provider, model, calls, input_tokens, output_tokens, seconds}]` |
 
@@ -51,6 +57,7 @@ Run      = {id, project_id, prompt, mode, status, base_revision, summary, error,
             budget:{max_calls,max_revisions,max_seconds}, calls_used,
             result_revision_id|null}
 Plan     = {id, run_id, base_revision, risk, needs_approval, proposal:Proposal, diff:[{op, target, before, after}]}
+Proposal = {summary, operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
 Artifact = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
 ```
 
