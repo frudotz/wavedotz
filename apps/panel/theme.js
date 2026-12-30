@@ -13,6 +13,7 @@ const KEY = "auralith.theme";
 export function applyTheme(theme) {
   const known = THEMES.some(([id]) => id === theme) ? theme : "mor";
   document.documentElement.dataset.theme = known;
+  dispatchEvent(new Event("themechange"));
   try {
     localStorage.setItem(KEY, known);
   } catch {

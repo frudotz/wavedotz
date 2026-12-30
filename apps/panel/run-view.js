@@ -1,4 +1,5 @@
 import { btn, el, formatTime, formatValue, richText } from "./dom.js";
+import { laneOf, renderStrip, stepsOf } from "./strip.js";
 
 export const TERMINAL_STATUSES = new Set(["done", "failed", "cancelled", "awaiting_human"]);
 
@@ -113,6 +114,8 @@ export function createRunState(run) {
     tasks: [],
     taskIndex: new Map(),
     operations: [],
+    steps: [], // tasks and operations in the order they happened
+    heard: "",
     notices: [],
     planBusy: false,
     planError: "",
@@ -143,6 +146,7 @@ export function createRunState(run) {
 export function applyRunEvent(item, event) {
   const data = event?.data && typeof event.data === "object" ? event.data : {};
   const type = event?.type || "";
+  const at = Date.parse(event?.at) || 0;
 
   if (typeof data.calls_used === "number") {
     item.run.calls_used = data.calls_used;
@@ -169,9 +173,11 @@ export function applyRunEvent(item, event) {
           provider: data.provider || "",
           state: "running",
           message: data.message || "",
+          start: at,
         };
         item.taskIndex.set(key, entry);
         item.tasks.push(entry);
+        item.steps.push({ task: entry });
       }
       break;
     }
@@ -188,7 +194,9 @@ export function applyRunEvent(item, event) {
         };
         item.taskIndex.set(key, entry);
         item.tasks.push(entry);
+        item.steps.push({ task: entry });
       }
+      entry.end = at;
       entry.state = data.error || data.ok === false || data.status === "failed" ? "failed" : "done";
       if (data.provider) entry.provider = data.provider;
       if (data.message) entry.message = data.message;
@@ -226,16 +234,22 @@ export function applyRunEvent(item, event) {
       const ok = type === "operation.applied";
       const opType = data.op || data.type || data.operation?.type || "işlem";
       const target = data.target || "";
-      item.operations.push({
+      const op = {
         ok,
         op: opType,
         target,
         before: data.before,
         after: data.after,
         message: data.message || data.error || "",
-      });
+      };
+      item.operations.push(op);
+      item.steps.push({ op });
       break;
     }
+    case "beat.heard":
+      if (typeof data.comment === "string") item.heard = data.comment;
+      if (data.message) item.notices.push({ kind: "info", text: data.message });
+      break;
     case "checkpoint.created":
     case "verify.completed":
     case "render.ready":
@@ -243,7 +257,6 @@ export function applyRunEvent(item, event) {
     case "project.saved":
     case "audio.capture":
     case "playback.waiting":
-    case "beat.heard":
     case "memory.learned":
     case "file.ready":
     case "restore.completed":
@@ -332,18 +345,21 @@ function renderPlan(slot, item, handlers) {
     stale: item.planStale,
     err: item.planError,
     resolved: item.planResolved,
+    over: TERMINAL_STATUSES.has(item.run.status),
     diffLen: Array.isArray(plan.diff) ? plan.diff.length : 0,
   });
   if (slot.dataset.sig === signature) return;
   slot.dataset.sig = signature;
   slot.hidden = false;
 
-  const card = el("div", awaiting ? "plan-card" : "plan-card resolved");
+  // Once the run is over the plan folds into one line
+  const over = TERMINAL_STATUSES.has(item.run.status) && !item.planError;
+  const card = el(over ? "details" : "div", awaiting ? "plan-card" : "plan-card resolved");
 
-  const header = el("div", "plan-head");
+  const header = el(over ? "summary" : "div", "plan-head");
   const riskInfo = RISK_TEXT[plan.risk] || { label: "Risk belirtilmedi", text: "" };
   header.append(
-    el("strong", "plan-title", "Önerilen plan"),
+    el("strong", "plan-title", over ? "Plan" : "Önerilen plan"),
     el("span", `badge risk-${String(plan.risk || "r0").toLowerCase()}`, riskInfo.label),
   );
   card.append(header);
@@ -730,65 +746,79 @@ function renderFeedback(slot, item, context, handlers) {
   slot.replaceChildren(box);
 }
 
+function voice(lane) {
+  const box = el("section", "voice");
+  box.append(el("h3", `voice-name lane-${lane}`), el("div", "assistant"));
+  return box;
+}
+
+function speak(box, name, text) {
+  box.hidden = !text;
+  const [title, body] = box.children;
+  title.textContent = name;
+  if (body.dataset.text === (text || "")) return;
+  body.dataset.text = text || "";
+  richText(body, text || "");
+}
+
 export function mountOrUpdateRun(container, existingNode, item, context, handlers) {
   let root = existingNode;
   if (!root) {
     root = el("article", "run-entry");
     root.dataset.runId = item.run.id;
 
-    const userBubble = el("div", "user");
-    const userText = el("div", "user-text");
-    const userMeta = el("div", "user-meta");
-    userBubble.append(userText, userMeta);
+    const ask = el("div", "user");
+    ask.append(el("h2", "user-text"), el("div", "user-meta"));
 
-    const metaBar = el("div", "run-meta");
-    const tasksSlot = el("div", "run-tasks");
-    const opsSlot = el("div", "run-ops");
-    const noticesSlot = el("div", "run-notices");
-    const planSlot = el("div", "run-plan");
-    const kitSlot = el("div", "run-kit");
-    const summarySlot = el("div", "assistant");
     const errorSlot = el("p", "inline-error");
     errorSlot.hidden = true;
-    const feedbackSlot = el("div", "run-feedback");
+    const details = el("details", "run-details");
+    details.append(
+      el("summary", "", "Ayrıntılar"),
+      el("div", "run-tasks"),
+      el("div", "run-ops"),
+      el("div", "run-notices"),
+    );
 
     root.append(
-      userBubble,
-      metaBar,
-      tasksSlot,
-      opsSlot,
-      noticesSlot,
-      planSlot,
-      kitSlot,
-      summarySlot,
+      ask,
+      el("div", "run-strip"),
+      el("div", "run-meta"),
+      el("div", "run-plan"),
+      el("div", "run-kit"),
+      voice("maker"),
+      voice("ear"),
       errorSlot,
-      feedbackSlot,
+      el("div", "run-feedback"),
+      details,
     );
     container.append(root);
   }
 
   const [
     userBubble,
+    stripSlot,
     metaBar,
-    tasksSlot,
-    opsSlot,
-    noticesSlot,
     planSlot,
     kitSlot,
-    summarySlot,
+    makerSlot,
+    earSlot,
     errorSlot,
     feedbackSlot,
+    detailsSlot,
   ] = root.children;
+  const [, tasksSlot, opsSlot, noticesSlot] = detailsSlot.children;
 
-  // 1. User prompt bubble
+  // 1. The request is the heading of its run
   const [userText, userMeta] = userBubble.children;
   if (userText.textContent !== item.run.prompt) {
     userText.textContent = item.run.prompt;
+    userText.classList.toggle("long", item.run.prompt.length > 110);
   }
   const metaPieces = [MODE_LABELS[item.run.mode] || item.run.mode];
   if (typeof item.run.base_revision === "number") metaPieces.push(`r${item.run.base_revision}`);
   if (item.run.start_at) metaPieces.push(formatTime(item.run.start_at));
-  userMeta.textContent = metaPieces.filter(Boolean).join(" · ");
+  userMeta.textContent = metaPieces.filter(Boolean).join(", ");
 
   // 2. Run status + budget (shown only while running or when limit was reached)
   const statusText = RUN_STATUS_LABELS[item.run.status] || item.run.status;
@@ -803,7 +833,11 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
       el("span", limitReached ? "run-budget warn-text" : "run-budget", `${callsUsed}/${maxCalls} model çağrısı`),
     );
   }
+  const lastNotice = item.notices[item.notices.length - 1];
+  if (isRunning && lastNotice) metaChildren.splice(1, 0, el("span", "run-now", lastNotice.text));
   metaBar.replaceChildren(...metaChildren);
+  metaBar.hidden = item.run.status === "done" && metaChildren.length === 1;
+  renderStrip(stripSlot, stepsOf(item, { providerLabel: context.providerLabel || String, opLabel }));
 
   // 3. Compact task flow
   if (item.tasks.length) {
@@ -830,47 +864,22 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
   }
 
   // 4. Applied operations
-  if (item.operations.length) {
-    opsSlot.hidden = false;
-    const prevOpen = opsSlot.querySelector("details")?.open ?? item.operations.length <= 4;
-    const details = el("details", "ops-details");
-    details.open = prevOpen;
-    const appliedCount = item.operations.filter((o) => o.ok).length;
-    const failedCount = item.operations.length - appliedCount;
-    const summaryLabel = failedCount
-      ? `Uygulanan işlemler (${appliedCount} tamam, ${failedCount} hata)`
-      : `Uygulanan işlemler (${appliedCount})`;
-    details.append(el("summary", "", summaryLabel));
-
-    const ul = el("ul", "ops-list");
-    for (const op of item.operations) {
-      const li = el("li", "op-item");
-      const label = opLabel(op.op);
+  opsSlot.hidden = !item.operations.length;
+  const list = el("ul", "ops-list");
+  for (const op of item.operations) {
+    const li = el("li", "op-item");
+    const label = opLabel(op.op);
+    li.append(el("span", `dot ${op.ok ? "dot-done" : "dot-failed"}`), el("span", "op-name", label));
+    if (op.target && !sameLabel(label, op.target)) li.append(el("span", "op-target", op.target));
+    if (op.ok && (op.before !== undefined || op.after !== undefined)) {
       li.append(
-        el("span", `dot ${op.ok ? "dot-done" : "dot-failed"}`),
-        el("span", "op-name", label),
+        el("span", "op-change", `${formatDiffValue(op.op, op.before)} → ${formatDiffValue(op.op, op.after)}`),
       );
-      if (op.target && !sameLabel(label, op.target)) {
-        li.append(el("span", "op-target", op.target));
-      }
-      if (op.ok && (op.before !== undefined || op.after !== undefined)) {
-        li.append(
-          el(
-            "code",
-            "op-change",
-            `${formatDiffValue(op.op, op.before)} → ${formatDiffValue(op.op, op.after)}`,
-          ),
-        );
-      }
-      if (op.message) li.append(el("span", op.ok ? "dim" : "bad-text", op.message));
-      ul.append(li);
     }
-    details.append(ul);
-    opsSlot.replaceChildren(details);
-  } else {
-    opsSlot.hidden = true;
-    opsSlot.replaceChildren();
+    if (op.message) li.append(el("span", op.ok ? "dim" : "bad-text", op.message));
+    list.append(li);
   }
+  opsSlot.replaceChildren(list);
 
   // 5. Notable notices
   if (item.notices.length) {
@@ -883,22 +892,20 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
     noticesSlot.replaceChildren();
   }
 
+  detailsSlot.hidden = !item.tasks.length && !item.operations.length && !item.notices.length;
+  if (item.operations.some((o) => !o.ok) && !detailsSlot.dataset.shown) {
+    detailsSlot.dataset.shown = "1"; // a failed step opens the list once
+    detailsSlot.open = true;
+  }
+
   // 6. Plan card & recommended sample kit
   renderPlan(planSlot, item, handlers);
   renderKit(kitSlot, item, context, handlers);
 
-  // 7. Summary and error
-  if (item.run.summary) {
-    summarySlot.hidden = false;
-    if (summarySlot.dataset.text !== item.run.summary) {
-      summarySlot.dataset.text = item.run.summary;
-      richText(summarySlot, item.run.summary);
-    }
-  } else {
-    summarySlot.hidden = true;
-    summarySlot.dataset.text = "";
-    summarySlot.replaceChildren();
-  }
+  // 7. What each side says, and the error
+  const lastMaker = item.tasks.filter((t) => laneOf(t.role) === "maker").pop();
+  speak(makerSlot, lastMaker ? roleLabel(lastMaker.role) : "Auralith", item.run.summary);
+  speak(earSlot, roleLabel("listener"), item.run.summary?.includes(item.heard) ? "" : item.heard);
 
   if (item.run.error) {
     errorSlot.hidden = false;

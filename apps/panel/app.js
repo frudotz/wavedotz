@@ -22,8 +22,10 @@ import {
   createSheetManager,
   formatVersionTag,
 } from "./sheets.js";
+import { setupFrame } from "./frame.js";
 import { streamRunEvents } from "./sse.js";
 import { applyTheme, assistantTitle, renderWelcome, restoreTheme } from "./theme.js";
+import { createWave } from "./wave.js";
 
 restoreTheme();
 
@@ -60,6 +62,8 @@ const runItems = new Map(); // runId -> runItemState
 const runOrder = []; // chronological runIds (oldest -> newest)
 const runNodes = new Map(); // runId -> DOM node
 let streamController = null;
+const wave = createWave($("wave"));
+const tempo = { key: "", bpm: null };
 
 // Single shared audio preview player for recommended kit samples
 const sampleAudioEl = new Audio();
@@ -299,22 +303,18 @@ function updateHeader() {
       ? `Köprü bağlı (${bridgeName})`
       : "Köprü bağlı"
     : "Köprü bağlı değil";
-  bridgeLabel.textContent = connected ? "Bağlı" : "Bağlı değil";
+  bridgeLabel.textContent = !connected ? "FL Studio bağlı değil"
+    : tempo.bpm && state.project ? `${tempo.bpm} BPM` : "FL Studio bağlı";
   $("bridgeStatus").title = statusText;
-  $("bridgeStatus").setAttribute("aria-label", statusText);
 
   $("assistantName").textContent = assistantTitle(state.config?.ui?.producer_name);
   const titleEl = $("projectTitle");
-  const revEl = $("projectRev");
   if (state.project) {
     const title = state.project.title;
     titleEl.textContent = !title ? "Adsız proje" : /projesi$/i.test(title) ? title : `${title} projesi`;
-    revEl.textContent = `r${state.project.active_revision ?? 0}`;
-    revEl.hidden = false;
-    revEl.title = `Etkin revizyon: ${state.project.active_revision ?? 0}`;
+    titleEl.title = `${title || "Adsız proje"}, revizyon ${state.project.active_revision ?? 0}`;
   } else {
     titleEl.textContent = state.booting ? "Bağlanıyor…" : "Proje yok";
-    revEl.hidden = true;
   }
 
   // Requirement 2: permanent line when bridge.name is "fake"
@@ -326,6 +326,29 @@ function updateHeader() {
   }
 
   $("syncBtn").disabled = state.syncBusy || Boolean(state.protocolMismatch);
+  updateWave();
+  refreshTempo();
+}
+
+function updateWave() {
+  const status = state.activeRunId ? runItems.get(state.activeRunId)?.run.status : "";
+  const connected = state.bridge?.connected && !state.offline;
+  wave.set(
+    status === "awaiting_approval" ? "wait"
+      : status && !TERMINAL_STATUSES.has(status) ? "work"
+        : connected ? "idle" : "off",
+  );
+}
+
+async function refreshTempo() {
+  const key = state.project ? `${state.project.id}/${state.project.active_revision}` : "";
+  if (key === tempo.key) return;
+  tempo.key = key;
+  const got = key ? await api.getSnapshot(state.project.id).catch(() => null) : null;
+  if (tempo.key !== key) return; // another project opened meanwhile
+  const bpm = got?.snapshot?.tempo_bpm;
+  tempo.bpm = bpm ? Math.round(bpm * 10) / 10 : null;
+  updateHeader();
 }
 
 function autonomousDisabledReason(caps) {
@@ -433,6 +456,7 @@ function updateComposerState() {
   sendBtn.setAttribute("aria-label", label);
 
   $("promptInput").disabled = blocked;
+  updateWave();
   updateModeControl();
   updateProviderControl();
 }
@@ -525,22 +549,6 @@ function renderLog({ forceScroll = false } = {}) {
       handlers,
     );
     runNodes.set(id, node);
-  }
-
-  let working = $("workingIndicator");
-  const activeItem = state.activeRunId ? runItems.get(state.activeRunId) : null;
-  const showWorking =
-    activeItem &&
-    (activeItem.run.status === "queued" || activeItem.run.status === "running");
-
-  if (showWorking) {
-    if (!working) {
-      working = el("div", "working", "Çalışıyor…");
-      working.id = "workingIndicator";
-    }
-    log.append(working);
-  } else if (working) {
-    working.remove();
   }
 
   if (sticky) {
@@ -759,6 +767,25 @@ async function loadProjectHistory(project) {
   } catch (err) {
     setAlert(err.message || "Geçmiş çalıştırmalar yüklenemedi.");
   }
+  renderLog({ forceScroll: true });
+  replayLastRun();
+}
+
+// The strip and the details come from events; the last finished run gets them back after a restart.
+async function replayLastRun() {
+  const item = runItems.get(runOrder[runOrder.length - 1]);
+  if (!item || !TERMINAL_STATUSES.has(item.run.status) || item.steps.length) return;
+  const events = [];
+  await streamRunEvents({
+    baseUrl: `/v1/runs/${encodeURIComponent(item.run.id)}/events`,
+    token: getAuthToken(),
+    maxRetries: 0,
+    onEvent: (e) => events.push(e),
+  });
+  if (item.steps.length || runItems.get(item.run.id) !== item) return;
+  const stored = item.run;
+  for (const e of events) applyRunEvent(item, e);
+  item.run = stored;
   renderLog({ forceScroll: true });
 }
 
@@ -1081,6 +1108,7 @@ sheetManager = createSheetManager({
 
 // --- Event wiring ---
 setAuthToken(readTokenFromHash());
+setupFrame();
 
 $("syncBtn").addEventListener("click", () => syncActiveProject());
 $("revisionsBtn").addEventListener("click", () => sheetManager.open("revisions", $("revisionsBtn")));
