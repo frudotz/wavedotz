@@ -243,6 +243,7 @@ export function applyRunEvent(item, event) {
     case "project.saved":
     case "audio.capture":
     case "playback.waiting":
+    case "beat.heard":
     case "memory.learned":
     case "file.ready":
     case "restore.completed":

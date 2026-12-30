@@ -139,10 +139,28 @@ class Gateway:
         self.store.set_checkpoint(revision["id"], art["id"])
         return self.store.revision(revision["id"])
 
+    def _adds_channel(self, plan: Plan) -> bool:
+        return hasattr(self.daw, "busy") and not ops.file_plan(plan.proposal) and any(
+            op.type in ("add_sample_channel", "load_instrument") for op in plan.proposal.operations)
+
+    def must_stop(self, plan: Plan) -> bool:
+        """Plan kanal ekliyor ve şarkı çalıyor: FL çalarken kanal eklenmez."""
+        with self.lock:
+            try:
+                return self._adds_channel(plan) and self.daw.playing()
+            except DawError:
+                return False
+
+    def stop_playback(self) -> None:
+        with self.lock:
+            try:
+                self.daw.stop()
+            except DawError:
+                pass  # hâlâ çalıyorsa çağıran bekler
+
     def busy(self, plan: Plan) -> str:
         """Kanal eklemeye engel (çalan şarkı, açık menü) varsa kullanıcıya söylenecek neden; yoksa boş."""
-        if not hasattr(self.daw, "busy") or ops.file_plan(plan.proposal) or not any(
-                op.type in ("add_sample_channel", "load_instrument") for op in plan.proposal.operations):
+        if not self._adds_channel(plan):
             return ""
         with self.lock:
             try:
@@ -277,7 +295,7 @@ class Gateway:
                        "aç. Açık projen ve dosyası değişmedi.")
 
     def capture(self, seconds: float, start_bar: int | None,
-                project_id: str | None = None) -> tuple[dict, Path, float]:
+                project_id: str | None = None, pattern: int | None = None) -> tuple[dict, Path, float]:
         """Açık projenin sesini kaydeder: (proje, WAV, başladığı ölçü)."""
         with self.lock:
             if self.capabilities()["audio.capture"].support not in (Support.SUPPORTED, Support.PARTIAL):
@@ -289,7 +307,7 @@ class Gateway:
             folder.mkdir(exist_ok=True)
             path = folder / f"{new_id('kayit')}.wav"
             try:
-                at = self.daw.capture(path, seconds, start_bar)
+                at = self.daw.capture(path, seconds, start_bar, *([pattern] if pattern else []))
             except DawError as e:
                 raise Unavailable(str(e)) from e
             if self.sync()[0]["id"] != project["id"]:

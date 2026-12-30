@@ -88,7 +88,7 @@ class FakeDaw:
                 raise DawError("Proje bu sırada elle değiştirildi; geri alma yapılmadı.")
             self.state = Snapshot.model_validate_json(checkpoint.read_text(encoding="utf-8"))
 
-    def capture(self, target: Path, seconds: float, start_bar: int | None) -> float:
+    def capture(self, target: Path, seconds: float, start_bar: int | None, pattern: int | None = None) -> float:
         self.render(target, 60)
         return float(start_bar or 1)
 
