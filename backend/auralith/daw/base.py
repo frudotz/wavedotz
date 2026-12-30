@@ -15,6 +15,10 @@ class DawDisconnected(DawError):
     """Köprü yok ya da yanıt vermiyor; yazma durmalı."""
 
 
+class DawBusy(DawError):
+    """Kullanıcı FL'de bir şey yapıyor (çalıyor, menü açık); hiçbir şey yazılmadı."""
+
+
 class DawDirty(DawError):
     """Kaydedilmemiş değişiklik var; model değil kullanıcı çözebilir."""
 

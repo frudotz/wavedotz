@@ -16,6 +16,18 @@ def stamp(path: Path) -> str:
     return f"{st.st_size}|{st.st_mtime_ns}"
 
 
+def _pages(raw: bytes) -> bytes:
+    """Baştaki tam Ogg sayfaları; aradaki dolgu dinleyicide "bozuk dosya" hatası verir."""
+    start = end = max(raw.find(b"OggS"), 0)
+    while raw[end:end + 4] == b"OggS" and end + 27 <= len(raw):
+        table = raw[end + 27:end + 27 + raw[end + 26]]
+        size = 27 + len(table) + sum(table)
+        if end + size > len(raw):
+            break
+        end += size
+    return raw[start:end]
+
+
 def _ogg(raw: bytes) -> bytes | None:
     """FL'nin .wav dosyalarının çoğu içinde Ogg taşır; yalnız ses sayfalarını verir."""
     out, at, end = b"", 12, min(len(raw), int.from_bytes(raw[4:8], "little") + 8)
@@ -23,9 +35,9 @@ def _ogg(raw: bytes) -> bytes | None:
         size = int.from_bytes(raw[at + 4:at + 8], "little")
         body = raw[at + 8:at + 8 + size]
         if raw[at:at + 4] == b"fmt " and b"OggS" in body:
-            out += body[body.index(b"OggS"):]
+            out += _pages(body)
         elif raw[at:at + 4] == b"data":
-            out += body
+            out += _pages(body)
         at += 8 + size + size % 2
     return out if out[:4] == b"OggS" else None
 

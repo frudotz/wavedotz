@@ -344,8 +344,9 @@ class FlMcpDaw:
                 raise DawError(f"Tanınmayan işlem: {op.type}")
         return None
 
-    def playing(self) -> bool:
-        return bool(self._call("transport.status").get("is_playing"))
+    def busy(self) -> str:
+        self.loader = self.loader or browser.ChannelLoader(self._call, fl_paths.user_dir())
+        return self.loader.busy()
 
     def stage(self, operations: list[Operation]) -> None:
         """Yazma başlamadan kanal eklemenin mümkün olduğunu doğrular."""

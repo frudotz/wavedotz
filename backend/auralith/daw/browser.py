@@ -18,7 +18,7 @@ from typing import Any
 
 from fl_studio_mcp import flp_parser, flp_writer
 
-from .base import DawDisconnected, DawError
+from .base import DawBusy, DawDisconnected, DawError
 
 FOLDER = Path("Audio") / "Recorded" / "Auralith"  # FL'nin arama dizinine giren kullanıcı klasörü
 HELPER = "auralithkanal"  # arama kutusu boşluk kabul etmez; ad başka hiçbir şeyle eşleşmemeli
@@ -138,11 +138,15 @@ class ChannelLoader:
         self.call, self.screen, self.wait = call, screen or Screen(), wait
         self.file = root / FOLDER / f"{HELPER}.fst"
 
-    def ready(self) -> None:
+    def busy(self) -> str:
+        """Şu an kanal eklenemiyorsa nedeni; kullanıcının şarkısı ya da menüsü kapatılmaz."""
         if self.call("transport.status").get("is_playing"):
-            raise DawError("Kanal eklemek için önce FL Studio'da çalmayı durdur.")
-        if self.screen.menus():
-            raise DawError("FL Studio'da açık bir menü var; kapatıp yeniden iste.")
+            return "Kanal eklemek için FL Studio'da çalmayı durdur."
+        return "FL Studio'da açık bir menü var; onu kapat." if self.screen.menus() else ""
+
+    def ready(self) -> None:
+        if why := self.busy():
+            raise DawBusy(why)
 
     def _browser(self) -> None:
         self.call("ui.showWindow", name="browser")  # eklenen kanalın penceresi öne geçer; menü komutu öndeki pencereye gider
@@ -160,6 +164,10 @@ class ChannelLoader:
 
     def load(self, preset: bytes) -> dict:
         """Kaydı yeni kanala açar ve FL'nin bildirdiği kanalı döndürür."""
+        for _ in range(20):  # plan ortasında kısa süre açılan menü işi düşürmesin
+            if not self.busy():
+                break
+            self.wait(1)
         self.ready()
         before = self.call("channels.all")["channels"]
         self.file.parent.mkdir(parents=True, exist_ok=True)

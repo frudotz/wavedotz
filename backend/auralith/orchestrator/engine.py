@@ -16,6 +16,7 @@ from ..core.config import Config
 from ..core.contracts import ListenRequest, MemoryHit, Mode, Plan, Risk, Role, RunRequest, RunStatus, Scope, Snapshot, new_id
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision
 from ..daw import ops
+from ..daw.base import DawBusy
 from ..daw.gateway import Gateway
 from ..library import ears
 from ..library.catalog import Catalog
@@ -324,31 +325,41 @@ class Engine:
             return [], [f"alınamadı ({e})"]
 
     def _until_stopped(self, run: dict, plan: Plan) -> bool:
-        """Kullanıcı şarkıyı çalıyorsa durmasını bekler; bu bekleme çalışmanın süresinden yenmez."""
-        if not self.gateway.busy_playing(plan):
+        """Kullanıcı şarkıyı çalıyorsa ya da menüsü açıksa işinin bitmesini bekler; bu bekleme çalışmanın süresinden yenmez."""
+        why = self.gateway.busy(plan)
+        if not why:
             return not self.cancels[run["id"]].is_set()
-        self.store.emit(run["id"], "playback.waiting", message="FL Studio çalıyor. Durdurduğunda değişikliği uygulayacağım.")
+        self.store.emit(run["id"], "playback.waiting", message=f"{why} O zaman değişikliği uygulayacağım.")
         end, quiet = time.monotonic() + PLAYBACK_WAIT, 0
         while quiet < 2 and time.monotonic() < end:  # iki sakin yoklama: kısa duraklamada araya girme
             if self.cancels[run["id"]].wait(self.retry_wait):
                 return False
-            quiet = 0 if self.gateway.busy_playing(plan) else quiet + 1
+            quiet = 0 if self.gateway.busy(plan) else quiet + 1
         return quiet >= 2
 
     # --- uygulama ----------------------------------------------------------
     def _apply(self, run: dict, plan: Plan, approved: bool) -> None:
         rid, mode, cancel = run["id"], Mode(run["mode"]), self.cancels[run["id"]]
-        if not self._until_stopped(run, plan):
+        out = None
+        for _ in range(5):  # beklemeden sonra araya menü ya da çalma girerse yeniden beklenir
+            if not self._until_stopped(run, plan):
+                break
+            deadline = time.monotonic() + (
+                run["budget"]["max_seconds"] if run["seconds_left"] is None else run["seconds_left"])
+
+            def late() -> bool:
+                return time.monotonic() >= deadline
+            try:
+                out = self.gateway.execute(
+                    plan, run["project_id"], Scope(**run["scope"]), mode, approved=approved,
+                    cancelled=lambda: cancel.is_set() or late(), emit=lambda t, **k: self.store.emit(rid, t, **k))
+                break
+            except DawBusy:
+                continue
+        if out is None:
             return self._finish(rid, S.CANCELLED if cancel.is_set() else S.FAILED,
                                 "Durduruldu; projede değişiklik yapılmadı." if cancel.is_set() else
-                                "Şarkı uzun süre durmadı; projede değişiklik yapılmadı. Durdurunca isteğini yeniden yaz.")
-        deadline = time.monotonic() + (
-            run["budget"]["max_seconds"] if run["seconds_left"] is None else run["seconds_left"])
-
-        def late() -> bool:
-            return time.monotonic() >= deadline
-        out = self.gateway.execute(plan, run["project_id"], Scope(**run["scope"]), mode, approved=approved,
-                                   cancelled=lambda: cancel.is_set() or late(), emit=lambda t, **k: self.store.emit(rid, t, **k))
+                                "FL Studio uzun süre meşgul kaldı; projede değişiklik yapılmadı. Şarkıyı durdurup isteğini yeniden yaz.")
         if out.status == "cancelled" and not cancel.is_set():
             raise BudgetExceeded(f"Süre sınırı doldu. {out.message}")
         if out.status == "prepared":
@@ -442,16 +453,28 @@ class Engine:
         if not files:
             return ""
 
-        def fill(folder: Path) -> None:
-            for name, (_, _, raw) in files.items():
-                (folder / name).write_bytes(raw)
-        ask = prompts.AUDITION.format(files=", ".join(files), request=run["prompt"][:500])
+        def hear(names: list[str]) -> dict[str, str]:
+            def fill(folder: Path) -> None:
+                for name in names:
+                    (folder / name).write_bytes(files[name][2])
+            ask = prompts.AUDITION.format(files=", ".join(names), request=run["prompt"][:500])
+            return prompts.parse_audition(self._hearing(run, f"{len(names)} ses dinleniyor", ask, fill, deadline), names)
         try:
-            said = prompts.parse_audition(self._hearing(run, f"{len(files)} ses dinleniyor", ask, fill, deadline), list(files))
+            said = hear(list(files))
         except ProviderCancelled:
             raise
-        except (ProviderError, BudgetExceeded):
+        except BudgetExceeded:
             said = {}
+        except ProviderError:  # tek bozuk dosya bütün isteği düşürür: yarılardan biri kurtulur
+            said = {}
+            names = list(files)
+            for part in (names[::2], names[1::2]) if len(names) > 1 else ():
+                try:
+                    said |= hear(part)
+                except ProviderCancelled:
+                    raise
+                except (ProviderError, BudgetExceeded):
+                    continue
         try:
             self.library.remember({files[n][0]: (files[n][1], text) for n, text in said.items()}, library)
         except OSError:
