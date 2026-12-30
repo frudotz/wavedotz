@@ -103,11 +103,11 @@ def test_files_are_served_only_from_the_current_root(lib, tmp_path):
         lib.file(sid)
 
 
-def test_loading_an_effect_always_needs_approval_and_shows_in_diff():
+def test_loading_an_effect_needs_approval_and_shows_in_diff():
     daw = FakeDaw()
     p = Proposal.model_validate({"summary": "s", "operations": [{"type": "load_effect", "track": 2, "plugin": "X"}]})
     risk, diff, state = ops.review(daw.snapshot(), p, Scope(), daw.capabilities())
-    assert risk == Risk.R3 and all(ops.needs_approval(risk, m) for m in (Mode.COPILOT, Mode.COLLABORATIVE, Mode.AUTONOMOUS))
+    assert risk == Risk.R2 and all(ops.needs_approval(risk, m) for m in (Mode.COPILOT, Mode.COLLABORATIVE))
     assert diff[0]["after"] == "X" and state.mixer[2].plugins == ["X"]
     with pytest.raises(Invalid, match="en çok 3"):
         ops.review(daw.snapshot(), p.model_copy(update={"operations": p.operations * 4}), Scope(), daw.capabilities())

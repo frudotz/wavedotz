@@ -202,7 +202,7 @@ class WriteNotes(Strict):
 
 
 class LoadEffect(Strict):
-    """Kurulu bir efekti mixer kanalının ilk boş yuvasına ekler. FL API'si efekt kaldıramaz."""
+    """Kurulu bir efekti mixer kanalının ilk boş yuvasına ekler."""
     type: Literal["load_effect"] = "load_effect"
     track: int = Field(ge=0)
     plugin: str = Field(min_length=1, max_length=200, description="Kurulu efekt listesindeki tam ad")
@@ -218,6 +218,32 @@ class AddSampleChannel(Strict):
     mixer_track: int = Field(ge=0, le=500)
     cut_self: bool = Field(default=True, description="Yeni nota öncekini keser; davul ve 808 için true")
     file: str = Field(default="", max_length=300)  # sunucu doldurur: sesin adı
+
+
+class LoadInstrument(Strict):
+    """Kurulu bir enstrümanı yeni kanala ekler."""
+    type: Literal["load_instrument"] = "load_instrument"
+    channel: int = Field(ge=0, description="Son kanaldan sonraki ilk boş numara")
+    plugin: str = Field(min_length=1, max_length=200, description="Kurulu enstrüman listesindeki tam ad")
+    name: str = Field(min_length=1, max_length=64)
+    mixer_track: int = Field(ge=0, le=500)
+    preset: str = Field(default="", max_length=600)  # sunucu doldurur
+
+
+class SetPluginParam(Strict):
+    """Takılı bir efektin (track) ya da enstrümanın (channel) tek ayarını değiştirir. İkisinden yalnız biri verilir."""
+    type: Literal["set_plugin_param"] = "set_plugin_param"
+    track: int | None = Field(default=None, ge=0)
+    channel: int | None = Field(default=None, ge=0)
+    plugin: str = Field(min_length=1, max_length=200, description="Plugin adı")
+    param: str = Field(min_length=1, max_length=120, description="PLUGIN AYARLARI'ndaki tam ad")
+    value: str = Field(min_length=1, max_length=40, description="Pluginin gösterdiği biçimde: -3 dB, 200 Hz, 30%, Low shelf")
+
+    @model_validator(mode="after")
+    def _one_target(self):
+        if (self.track is None) == (self.channel is None):
+            raise ValueError("track ya da channel alanlarından yalnız biri verilmeli")
+        return self
 
 
 class Clip(Strict):
@@ -236,7 +262,7 @@ class ArrangePatterns(Strict):
 Operation = Annotated[
     SetTempo | SetChannelVolume | SetChannelPan | SetChannelMute | RenameChannel | RouteChannel
     | SetMixerVolume | SetMixerPan | SetMixerMute | RenameMixerTrack | CreatePattern | WriteNotes
-    | LoadEffect | AddSampleChannel | ArrangePatterns,
+    | LoadEffect | LoadInstrument | SetPluginParam | AddSampleChannel | ArrangePatterns,
     Field(discriminator="type"),
 ]
 
@@ -249,7 +275,7 @@ REQUIRED_CAPABILITY = {
     "set_mixer_volume": "mixer.write", "set_mixer_pan": "mixer.write",
     "set_mixer_mute": "mixer.write", "rename_mixer_track": "mixer.write",
     "create_pattern": "pattern.write", "write_notes": "pianoroll.write",
-    "load_effect": "plugin.load",
+    "load_effect": "plugin.load", "load_instrument": "plugin.load", "set_plugin_param": "plugin.write",
     "add_sample_channel": "sample.load", "arrange_patterns": "playlist.write",
 }
 # Açık projede yapılamaz: böyle bir işlem içeren plan bütünüyle yeni bir proje dosyasına yazılır.
@@ -288,8 +314,8 @@ class ListenRequest(Strict):
 
 class Proposal(Strict):
     """Ajanın tek çıktısı."""
-    # Kullanıcının mesajı bir önceki değişiklik hakkında ne diyor; "liked" projeyi kaydettirir
-    verdict: Literal["liked", "disliked"] | None = None
+    # Kullanıcının mesajı bir önceki değişiklik hakkında ne diyor; "liked" kaydettirir, "undo" geri aldırır
+    verdict: Literal["liked", "disliked", "undo"] | None = None
     listen: ListenRequest | None = None
     summary: str = Field(min_length=1, max_length=4000)
     operations: list[Operation] = Field(default_factory=list, max_length=200)

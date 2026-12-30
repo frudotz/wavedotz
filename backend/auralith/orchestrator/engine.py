@@ -216,6 +216,7 @@ class Engine:
             metrics = self._last_metrics(run["project_id"])
         library = self.library.prompt(req.prompt, role, rid) if self.library else {}
         layout = self.gateway.layout() if role == Role.PRODUCER else None
+        params = self.gateway.plugin_state()
         reviewed, asked, refused = False, [], None
         heard = False
 
@@ -224,7 +225,7 @@ class Engine:
             snap = self.store.snapshot(project["active_revision_id"])
             return project, snap, self._complete(run, role, reason, prompts.build(
                 role, req, snap, self.gateway.capabilities(), hits, metrics, self._history(run), feedback,
-                library, layout, can_listen=not heard), [h.note_id for h in hits], deadline)
+                library, layout, can_listen=not heard, params=params), [h.note_id for h in hits], deadline)
         for left in range(budget["max_revisions"], -1, -1):
             project, snap, text = ask()
             try:
@@ -262,6 +263,13 @@ class Engine:
             learned = self.learn(judged, plan.proposal.verdict, req.prompt)
             if learned:
                 self.store.emit(rid, "memory.learned", message=learned)
+        if plan.proposal.verdict == "undo" and req.mode != Mode.READ_ONLY:  # plandaki işlemler eski duruma göredir
+            if not judged:
+                return self._finish(rid, S.DONE, "Geri alınacak bir değişiklik bulamadım.")
+            try:
+                return self._finish(rid, S.DONE, self.gateway.undo(run["project_id"], judged["base_revision"]))
+            except AuralithError as e:
+                return self._finish(rid, S.AWAITING_HUMAN, str(e))
         if judged and plan.proposal.verdict == "liked" and req.mode != Mode.READ_ONLY:
             try:
                 said = self.gateway.save(run["project_id"])

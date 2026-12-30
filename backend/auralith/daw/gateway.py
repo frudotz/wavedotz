@@ -63,6 +63,15 @@ class Gateway:
         snap = self.store.snapshot(project["active_revision_id"])
         risk, diff, _ = ops.review(snap, proposal, scope, self.capabilities())
         saved = None
+        if hasattr(self.daw, "check") and not ops.file_plan(proposal):  # yanlış ayar adını model düzeltebilsin
+            try:
+                with self.lock:
+                    for n, shown in self.daw.check(proposal.operations).items():
+                        diff[n]["before"] = shown
+            except DawDisconnected as e:
+                raise Unavailable(str(e)) from e
+            except DawError as e:
+                raise Invalid(str(e)) from e
         if ops.file_plan(proposal):  # sorun onaydan önce ve model düzeltebilecekken görülsün
             try:
                 with self.lock:
@@ -171,7 +180,7 @@ class Gateway:
                 try:
                     self.daw.stage(plan.proposal.operations)
                 except (DawError, OSError) as e:
-                    raise Unavailable(f"Sesler hazırlanamadı, işlem yapılmadı. {e}") from e
+                    raise Unavailable(f"Yeni kanallar hazırlanamadı, işlem yapılmadı. {e}") from e
 
             done = 0
             for n, op in enumerate(plan.proposal.operations):
@@ -278,6 +287,22 @@ class Gateway:
     def layout(self) -> dict | None:
         with self.lock:
             return self.daw.layout()
+
+    def plugin_state(self) -> dict | None:
+        with self.lock:
+            return self.daw.plugin_state() if hasattr(self.daw, "plugin_state") else None
+
+    def undo(self, project_id: str, number: int) -> str:
+        """Kullanıcı son değişikliği geri almak istedi: o değişiklikten önceki revizyona dönülür."""
+        with self.lock:
+            project, manual = self.sync()
+            if project["id"] != project_id:
+                raise Conflict("FL Studio'da başka bir proje açık; geri alınmadı.")
+            if manual:
+                raise Conflict("Son değişiklikten sonra projeyi elle düzenlemişsin; düzenlemen kaybolmasın diye geri "
+                               "alınmadı. FL'de Ctrl+Z kullanabilirsin.")
+            self.restore(self.store.revision_no(project_id, number)["id"])
+            return "Son değişiklik geri alındı. Proje dosyasına dokunulmadı."
 
     def _roll_back(self, pid: str, base: dict, seen: Snapshot, why: str, emit) -> Outcome:
         path = self.store.artifact_path(base["flp_artifact_id"])
