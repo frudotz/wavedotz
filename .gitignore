@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+.env
+*.local.yaml
+# Kullanıcı verisi ve ham ses depoya girmez
+/data/
+*.flp
+*.wav
+*.mp3
+*.flac
+*.db
+*.db-wal
+*.db-shm
+.playwright-mcp/
