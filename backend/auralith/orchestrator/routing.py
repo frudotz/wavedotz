@@ -22,6 +22,8 @@ def route(prompt: str) -> tuple[Role, str]:
 def models_for(config: Config, role: Role, provider: str | None) -> list[ModelRef]:
     """Denenecek modeller, sırayla. Kullanıcı sağlayıcı seçtiyse sessizce başkasına geçilmez."""
     first: ModelRef = getattr(config.models, role.value)
+    if role not in (Role.PRODUCER, Role.MIX):
+        provider = None  # kullanıcının seçimi öneriyi üreten roldür; eleştirmen bağımsız kalır
     if provider and provider != first.provider:
         return [ModelRef(provider=provider)]
     return [first] if provider else [first, *(m for m in config.models.fallbacks if m != first)]

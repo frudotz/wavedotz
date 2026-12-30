@@ -73,12 +73,12 @@ def test_hostile_or_broken_backup_changes_nothing(tmp_path):
 
 def test_upgrade_keeps_a_copy(tmp_path, monkeypatch):
     from auralith.storage import db as db_mod
-    Database(tmp_path / "a.db").close()
     folder = tmp_path / "m"
     folder.mkdir()
     (folder / "001_init.sql").write_text("SELECT 1;")
-    (folder / "002_x.sql").write_text("CREATE TABLE yeni(a);")
     monkeypatch.setattr(db_mod, "MIGRATIONS", folder)
+    Database(tmp_path / "a.db").close()
+    (folder / "002_x.sql").write_text("CREATE TABLE yeni(a);")
     Database(tmp_path / "a.db").close()
     [copy] = tmp_path.glob("a-v1-*.db")
     c = sqlite3.connect(copy)
@@ -127,3 +127,20 @@ def test_project_card_needs_permission_and_never_changes_source(studio, tmp_path
     text = (st.s.vault.root / r.json()["note"]).read_text(encoding="utf-8")
     assert "LUFS" in text and "cloud_audio: deny" in text and src.read_bytes() == before
     assert st.http.get("/v1/memory/search", params={"q": "bas kuvvetli"}).json()
+
+
+def test_update_endpoints_need_consent_and_an_idle_service(studio, monkeypatch):
+    from auralith import update
+    st, spawned = studio(TEMPO), []
+    monkeypatch.setattr(update, "latest", lambda url=None: "v99.0.0")
+    monkeypatch.setattr(update, "unsupported", lambda root=None: "")
+    monkeypatch.setattr(update, "spawn", lambda *a: spawned.append(a))
+    assert st.http.get("/v1/update").json()["available"] is False
+    assert st.http.post("/v1/update/check", json={}).json()["available"] is True
+    assert st.http.post("/v1/update/install", json={"confirm": False}).status_code == 403
+    run = st.run()
+    assert st.http.post("/v1/update/install", json={"confirm": True}).status_code == 409 and not spawned
+    st.decide(run, "reject")
+    r = st.http.post("/v1/update/install", json={"confirm": True})
+    assert r.status_code == 202 and r.json()["backup"].endswith(".zip") and spawned[0][1] == "v99.0.0"
+    assert st.s.stopping.is_set() and st.http.post("/v1/runs", json={"prompt": "x"}).status_code == 409

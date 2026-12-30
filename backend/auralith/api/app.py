@@ -122,7 +122,7 @@ def create_app(s: Services, token: str) -> FastAPI:
     def public(run: dict | None) -> dict | None:
         return run and {k: run[k] for k in (
             "id", "project_id", "prompt", "mode", "status", "base_revision", "summary", "error", "plan", "start_at",
-            "end_at", "budget", "calls_used")}
+            "end_at", "budget", "calls_used", "result_revision_id")}
 
     @app.get("/v1/health")
     def health():
@@ -282,6 +282,20 @@ def create_app(s: Services, token: str) -> FastAPI:
             raise Conflict("Çalışma sürerken ayar değişmez; önce durdur ya da bitmesini bekle.")
         s.set_config(c)
         return s.config
+
+    @app.get("/v1/update", **v1)
+    def update_status():
+        return s.update_status()
+
+    @app.post("/v1/update/check", **v1)
+    def update_check():
+        return s.check_update()
+
+    @app.post("/v1/update/install", status_code=202, **v1)
+    def update_install(b: Confirm):
+        if not b.confirm:
+            raise Forbidden("Güncelleme açık onay ister.")
+        return s.install_update()
 
     @app.post("/v1/providers/{pid}/login", **v1)
     def login(pid: str):
