@@ -168,6 +168,11 @@ class Catalog:
                 raise Invalid(f"'{pick.id}' kimlikli ses yok; yalnız SESLER listesindeki kimlikleri kullan.")
             pick.name = s.name[:300]
         for op in proposal.operations:
+            if op.type == "add_sample_channel":
+                s = found.get(op.sample) if op.sample in ids else None
+                if not s:
+                    raise Invalid(f"'{op.sample}' kimlikli ses yok; yalnız SESLER listesindeki kimlikleri kullan.")
+                op.file = s.name[:300]
             if op.type == "load_effect":
                 p = self.effect(op.plugin) if op.plugin.casefold() in names else None
                 if not p:

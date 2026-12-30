@@ -185,7 +185,14 @@ function renderAnalysisBlock(artifact) {
 
   const box = el("div", "analysis-box");
   const metricsRow = el("div", "metrics-row");
-  metricsRow.append(
+  const metrics = artifact.analysis?.metrics;
+  if (metrics?.kayıt) {
+    // Captures are level-matched, so absolute loudness would mislead
+    metricsRow.append(
+      el("span", "metric-pill", `${formatNumber(metrics.kayıt.başlangıç_ölçüsü, 0)}. ölçüden ${formatNumber(metrics.kayıt.saniye, 0)} sn`),
+      el("span", "metric-pill", `Dinamik: ${formatNumber(metrics.crest_factor_db, 1)} dB`),
+    );
+  } else metricsRow.append(
     el("span", "metric-pill", `Ses yüksekliği: ${formatNumber(info.lufs, 1)} LUFS`),
     el("span", "metric-pill", `Gerçek tepe: ${formatNumber(info.truePeak, 1)} dBTP`),
   );
@@ -211,6 +218,14 @@ function renderAnalysisBlock(artifact) {
     box.append(ul);
   } else {
     box.append(el("p", "dim small", "Analizde sorun saptanmadı."));
+  }
+  const heard = artifact.analysis?.metrics?.dinleme;
+  if (heard) {
+    box.append(
+      el("strong", "small", "Yapay zekânın dinleme yorumu"),
+      el("p", "small listen-text", heard),
+      el("p", "dim small", "Genel izlenim için; nota ve ton bilgisinde yanılabilir."),
+    );
   }
   return box;
 }
@@ -2394,12 +2409,22 @@ export function createSettingsController({
       el("span", "dim small", "Dışa aktarılan WAV dosyalarının okunmasına izin verilen klasörler."),
     );
 
+    const cloudWrap = el("label", "checkbox-row");
+    const cloudInput = el("input");
+    cloudInput.type = "checkbox";
+    cloudInput.checked = Boolean(draft.privacy.cloud_audio);
+    cloudInput.disabled = saving;
+    cloudInput.addEventListener("change", () => {
+      draft.privacy.cloud_audio = cloudInput.checked;
+    });
+    cloudWrap.append(cloudInput, el("span", "", "Şarkıyı dinlemesini isteyince kısa kaydı yapay zekâya (Google) gönder"));
+
     const explain = el(
       "p",
       "dim small",
-      "Ses dosyaları buluta gönderilmez. Modele isteğin, proje özeti, yerel ölçümler ve ilgili notlar gider.",
+      "Bu kapalıyken ses gönderilmez, kayıt yalnız bilgisayarında ölçülür. Modele isteğin, proje özeti, yerel ölçümler ve ilgili notlar gider.",
     );
-    privacyCard.append(rootsWrap, explain);
+    privacyCard.append(rootsWrap, cloudWrap, explain);
     form.append(privacyCard);
 
     // Submit
