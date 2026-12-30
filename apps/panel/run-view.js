@@ -55,6 +55,8 @@ const OP_LABELS = {
   create_pattern: "Pattern oluştur",
   write_notes: "Nota yaz",
   load_effect: "Efekt ekle",
+  load_instrument: "Enstrüman ekle",
+  set_plugin_param: "Plugin ayarı",
   add_sample_channel: "Ses ekle",
   arrange_patterns: "Playlist dizilişi",
 };
@@ -371,8 +373,7 @@ function renderPlan(slot, item, handlers) {
       if (d.op === "load_effect") {
         const change = el("div", "diff-change");
         change.append(el("code", "diff-after", formatValue(d.after)));
-        const note = el("p", "diff-note", "Komutla kaldırılamaz; FL'de elle kaldırılır");
-        li.append(top, change, note);
+        li.append(top, change);
       } else {
         const change = el("div", "diff-change");
         change.append(
@@ -397,8 +398,7 @@ function renderPlan(slot, item, handlers) {
         );
         const change = el("div", "diff-change");
         change.append(el("code", "diff-after", String(op.plugin || "")));
-        const note = el("p", "diff-note", "Komutla kaldırılamaz; FL'de elle kaldırılır");
-        li.append(top, change, note);
+        li.append(top, change);
       } else {
         li.append(el("span", "diff-op", opLabel(op.type)), el("code", "diff-after", formatValue(op)));
       }

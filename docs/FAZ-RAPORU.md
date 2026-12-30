@@ -15,14 +15,16 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | Kanal, mixer, pattern, tempo okuma | PARTIAL (nota ve playlist hariç) | Geçti |
 | Tempo, kanal sesi, mixer sesi ve pan, yönlendirme yazma | SUPPORTED | Geçti |
 | Nota yazma ve geri okuma | PARTIAL (FL penceresi açık olmalı) | Geçti. 11 kanallı şarkı kopyasında 4 kanala yazma, okuma ve temizleme elle çalıştırılan betikle geçti; aynı durumun `real_fl` testi henüz çalıştırılmadı |
-| Mixer'a efekt ekleme | PARTIAL (komutla kaldırılamaz) | Geçti (Fruity Limiter). Harici VST denenmedi |
+| Mixer'a efekt ekleme, ayarını değiştirme | Destekleniyor | Geçti (stock efektler). Harici VST denenmedi |
+| Enstrüman ekleme | PARTIAL (tarayıcı üzerinden) | Geçti (3x Osc). Harici VST denenmedi |
+| Son değişikliği canlı geri alma | PARTIAL (Auralith açık kaldığı sürece) | Enstrüman, ses, pattern, nota, efekt ve iki EQ ayarı tek planda eklendi, eksiksiz geri alındı |
 | Kontrol noktası, alanların geri yazılması | PARTIAL (eski .flp elle açılır) | Geçti |
 | Beğenilince projeyi kaydetme | PARTIAL (eski dosya yedeklenir) | Gerçek bir şarkının kopyasında bir kez geçti; yedek eski dosyayla aynı çıktı |
 | Susturma, adlandırma, pattern oluşturma | SUPPORTED / PARTIAL | Yalnız taklit köprü |
 | Ses yakalama ve dinletme | SUPPORTED (Windows) | Gerçek FL ve Antigravity ile sohbetten geçti |
-| Açık projeye ses kanalı ekleme | PARTIAL (elle silinir, `cut_self` doğrulanmadı) | Arka arkaya iki sesle sürücü düzeyinde geçti; sohbetten uçtan uca denenmedi |
+| Açık projeye ses kanalı ekleme | PARTIAL (`cut_self` doğrulanmadı) | Arka arkaya iki sesle sürücü düzeyinde geçti; sohbetten uçtan uca denenmedi |
 | Playlist dizme | PARTIAL (yeni .flp kopyası) | Gerçek bir şarkıdan hazırlanıp geri okundu; dizilmiş kopya FL'de henüz açılmadı |
-| Render, plugin parametresi | UNSUPPORTED (WAV elle eklenir) | Yok |
+| Render | UNSUPPORTED (WAV elle eklenir) | Yok |
 
 ## Fazlar
 

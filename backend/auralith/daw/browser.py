@@ -18,7 +18,7 @@ from typing import Any
 
 from fl_studio_mcp import flp_parser, flp_writer
 
-from .base import DawError
+from .base import DawDisconnected, DawError
 
 FOLDER = Path("Audio") / "Recorded" / "Auralith"  # FL'nin arama dizinine giren kullanıcı klasörü
 HELPER = "auralithkanal"  # arama kutusu boşluk kabul etmez; ad başka hiçbir şeyle eşleşmemeli
@@ -178,9 +178,13 @@ class ChannelLoader:
             if len(menus) != 1 or not self.screen.beside_browser(menus[0]):
                 raise DawError("FL Studio beklenen menüyü açmadı; hiçbir şey seçilmedi.")
             self.screen.press(menus[0], DOWN, DOWN, ENTER)  # 1: Send to selected channel, 2: Open in new channel
-            for _ in range(10):
+            now = before
+            for _ in range(40):  # ağır bir plugin açılırken köprü bir süre yanıt vermeyebilir
                 self.wait(0.5)
-                now = self.call("channels.all")["channels"]
+                try:
+                    now = self.call("channels.all")["channels"]
+                except DawDisconnected:
+                    continue
                 if len(now) != len(before):
                     break
             if len(now) != len(before) + 1 or now[-1]["name"] != HELPER:

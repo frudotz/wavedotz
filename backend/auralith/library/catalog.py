@@ -118,8 +118,8 @@ class Catalog:
             self._plugins = (time.time(), dict(roles), rows)
         return rows
 
-    def effect(self, name: str) -> plugins.Plugin | None:
-        return next((p for p in self.plugins() if p.kind == "effect" and p.name.casefold() == name.casefold()), None)
+    def effect(self, name: str, kind: str = "effect") -> plugins.Plugin | None:
+        return next((p for p in self.plugins() if p.kind == kind and p.name.casefold() == name.casefold()), None)
 
     def _record(self, preset: Path) -> str:
         """Onaylanan kaydın yolu ve içeriği; aynı adlı başka plugin onun yerine geçemesin."""
@@ -147,8 +147,6 @@ class Catalog:
                     rows = table.setdefault(p.role, {}).setdefault("harici" if p.external else "stock", [])
                     if len(rows) < (40 if p.role == "unknown" else 15 if p.external else 6):
                         rows.append(p.name)
-            if kind == "generator":  # stock enstrümanları model zaten bilir
-                table = {k: v for k, v in table.items() if "harici" in v}
             if table:
                 out[key] = table
         found = self._current()[1]
@@ -161,7 +159,8 @@ class Catalog:
         """Modelin andığı ses ve pluginler gerçekten var mı; adları kendi kaydımızla yazar."""
         found = self._current()[1]
         ids = {i for rows in offered.get("sesler", {}).values() for i in rows}
-        names = {n.casefold() for role in offered.get("efektler", {}).values() for rows in role.values() for n in rows}
+        names = {k: {n.casefold() for role in offered.get(k, {}).values() for rows in role.values() for n in rows}
+                 for k in ("efektler", "enstrümanlar")}
         for pick in proposal.samples:
             s = found.get(pick.id) if pick.id in ids else None
             if not s:
@@ -173,10 +172,12 @@ class Catalog:
                 if not s:
                     raise Invalid(f"'{op.sample}' kimlikli ses yok; yalnız SESLER listesindeki kimlikleri kullan.")
                 op.file = s.name[:300]
-            if op.type == "load_effect":
-                p = self.effect(op.plugin) if op.plugin.casefold() in names else None
+            if op.type in ("load_effect", "load_instrument"):
+                kind, key, what = ("effect", "efektler", "efekt") if op.type == "load_effect" else \
+                    ("generator", "enstrümanlar", "enstrüman")
+                p = self.effect(op.plugin, kind) if op.plugin.casefold() in names[key] else None
                 if not p:
-                    raise Invalid(f"'{op.plugin}' adlı efekt kurulu değil; yalnız listedeki adları kullan.")
+                    raise Invalid(f"'{op.plugin}' adlı {what} kurulu değil; yalnız listedeki adları kullan.")
                 op.plugin = p.name
                 try:
                     op.preset = self._record(p.preset)
