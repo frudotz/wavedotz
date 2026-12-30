@@ -37,7 +37,8 @@ def _ogg(raw: bytes) -> bytes | None:
         if raw[at:at + 4] == b"fmt " and b"OggS" in body:
             out += _pages(body)
         elif raw[at:at + 4] == b"data":
-            out += _pages(body)
+            pages = _pages(body)
+            out = pages if pages[5:6] == b"\2" else out + pages  # 2: akış başı; başlık burada da varsa öndeki yinelenmesin
         at += 8 + size + size % 2
     return out if out[:4] == b"OggS" else None
 

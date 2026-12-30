@@ -344,6 +344,9 @@ class FlMcpDaw:
                 raise DawError(f"Tanınmayan işlem: {op.type}")
         return None
 
+    def playing(self) -> bool:
+        return bool(self._call("transport.status").get("is_playing"))
+
     def busy(self) -> str:
         self.loader = self.loader or browser.ChannelLoader(self._call, fl_paths.user_dir())
         return self.loader.busy()
@@ -752,7 +755,7 @@ class FlMcpDaw:
         raise DawError("Geri yükleme kopyası için boş ad bulunamadı.")
 
     # --- ses kaydı ve dosya kopyası -------------------------------------------
-    def capture(self, target: Path, seconds: float, start_bar: int | None) -> float:
+    def capture(self, target: Path, seconds: float, start_bar: int | None, pattern: int | None = None) -> float:
         record = self.recorder
         if not record:
             from fl_studio_mcp.win_process_loopback import capture_windows_process_loopback as record
@@ -770,12 +773,17 @@ class FlMcpDaw:
             was = self._call("transport.status")
             if was.get("is_recording"):
                 raise DawError("FL Studio kayıt yapıyor; bitince yeniden dene.")
-            if was.get("is_playing"):  # kullanıcı çalıyor: elinden alma, o anı kaydet
+            if was.get("is_playing") and pattern:
+                self.stop()
+            elif was.get("is_playing"):  # kullanıcı çalıyor: elinden alma, o anı kaydet
                 take()
                 return self._bar_of(was)
             started = False
+            shown = self._call("patterns.current").get("index") if pattern else None
             try:
-                self._call("transport.setLoopMode", mode="song")
+                if pattern:
+                    self._call("patterns.select", index=pattern)
+                self._call("transport.setLoopMode", mode="pattern" if pattern else "song")
                 self._call("transport.setPosition", position=(start_bar or 1), unit="bars")
                 time.sleep(0.2)
                 at = self._bar_of(self._call("transport.status"))
@@ -788,6 +796,14 @@ class FlMcpDaw:
                     self._call("transport.stop")
                 if was.get("loop_mode") in ("song", "pattern"):
                     self._call("transport.setLoopMode", mode=was["loop_mode"])
+                if shown:
+                    self._call("patterns.select", index=shown)
+
+    def stop(self) -> None:
+        self._call("transport.stop")
+        time.sleep(0.3)
+        if self._call("transport.status").get("is_playing"):
+            raise DawError("FL Studio'da şarkı durdurulamadı.")
 
     @staticmethod
     def _bar_of(status: dict) -> float:

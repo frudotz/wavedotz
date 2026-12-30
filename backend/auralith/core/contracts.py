@@ -310,6 +310,7 @@ class ListenRequest(Strict):
     """Model, öneriden önce şarkının bir bölümünü duymak istiyor."""
     start_bar: int = Field(default=1, ge=1, le=2000)
     seconds: float = Field(default=15, ge=5, le=30)
+    pattern: int | None = Field(default=None, ge=1, le=999)  # verilirse şarkı yerine yalnız bu pattern çalınır
 
 
 class Proposal(Strict):

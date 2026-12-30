@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -229,6 +230,12 @@ class Store:
                       "started_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                       (tid, run_id, role, provider, model, version, reason, "running", dumps(memory_ids), now()))
         return tid
+
+    def recent_calls(self) -> dict[str, int]:
+        """Son 24 saatte sağlayıcı başına çağrı; iş dağıtımı bununla dengelenir."""
+        since = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        return {r["provider"]: r["n"] for r in self.db.all(
+            "SELECT provider, COUNT(*) n FROM tasks WHERE started_at > ? GROUP BY provider", (since,))}
 
     def end_task(self, tid: str, status: str, error: str = "") -> None:
         with self.db.tx() as c:

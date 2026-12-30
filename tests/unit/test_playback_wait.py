@@ -18,6 +18,7 @@ def waiting(studio, monkeypatch):
     run = st.run("merhaba")
     st.s.engine.cancels[run["id"]] = engine.threading.Event()
     st.states = []
+    st.s.daw.playing, st.s.daw.stop = lambda: False, lambda: None
     st.s.daw.busy = lambda: "Çalıyor." if (st.states.pop(0) if len(st.states) > 1 else st.states[0]) else ""
     return st, run
 
