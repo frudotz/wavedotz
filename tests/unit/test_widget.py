@@ -19,6 +19,7 @@ FL, PANEL, ICON, OTHER, TASKBAR = 10, 20, 30, 40, 50
 class FakeWindows:
     def __init__(self):
         self.fg, self.orders, self.icon_visible, self.u = FL, [], None, self
+        self.owners, self.posted = {FL: 1, PANEL: 2}, []
 
     def GetForegroundWindow(self):
         return self.fg
@@ -27,6 +28,9 @@ class FakeWindows:
         if hwnd == ICON:
             self.icon_visible = how != 0
 
+    def PostMessageW(self, hwnd, *_):
+        self.posted.append(hwnd)
+
     def IsWindow(self, hwnd):
         return True
 
@@ -34,7 +38,7 @@ class FakeWindows:
         return FL
 
     def pid(self, hwnd):
-        return {FL: 1, PANEL: 2}.get(hwnd, 99)
+        return self.owners.get(hwnd, 99)
 
     def topmost(self, hwnd):
         return hwnd == TASKBAR
@@ -47,7 +51,8 @@ class FakeWindows:
 def widget():
     w = Widget.__new__(Widget)
     w.w, w.panel, w.icon, w.shown, w.front, w.hold = FakeWindows(), PANEL, ICON, True, None, None
-    w.service = SimpleNamespace(pid=2)
+    w.service = SimpleNamespace(pid=2, poll=lambda: None, terminate=lambda: w.ended.append(2))
+    w.ended, w.root = [], SimpleNamespace(destroy=lambda: None)
     return w
 
 
@@ -89,3 +94,27 @@ def test_icons_are_shipped():
 
     import auralith
     assert all((Path(auralith.__file__).parent / "icons" / f"{n}.png").is_file() for n in ICONS)
+
+
+def test_reused_window_number_is_not_ours(widget):
+    widget.w.owners[PANEL] = 77
+    widget.close()
+    assert widget.w.posted == []
+
+
+def test_browser_without_a_window_is_ended_with_the_icon(widget):
+    widget.panel = None
+    widget.close()
+    assert widget.ended == [2] and not widget.shown
+
+
+def test_browser_opens_when_the_small_window_cannot(tmp_path, monkeypatch):
+    from auralith import __main__ as cli, widget as module
+    opened = []
+
+    def broken(_):
+        raise OSError("x")
+    monkeypatch.setattr(module, "spawn", broken)
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    cli.show(tmp_path, {"port": 1, "token": "t"}, False)
+    assert opened == ["http://127.0.0.1:1/#t=t"]

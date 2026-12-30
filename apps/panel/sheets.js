@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { api, configTag } from "./api.js";
 import { CREDITS } from "./credits.js";
 import { btn, el, formatBytes, formatDuration, formatNumber, formatTime } from "./dom.js";
 
@@ -1758,6 +1758,8 @@ export function createSettingsController({
 }) {
   let rawConfig = null;
   let draftConfig = null;
+  let formTag = ""; // config version the open form was filled from
+  let configQueue = Promise.resolve();
   let usage = [];
   let updateInfo = null;
   let updateCheckBusy = false;
@@ -1842,6 +1844,7 @@ export function createSettingsController({
   }
 
   function resetDraft(cfg) {
+    formTag = cfg ? configTag(cfg) : "";
     if (!cfg) {
       draftConfig = null;
       return;
@@ -1868,14 +1871,34 @@ export function createSettingsController({
     draftConfig = copy;
   }
 
+  // One save at a time; each change is applied to the newest config, never to a stale copy
+  function patchConfig(mutator) {
+    const job = configQueue.then(async () => {
+      for (let attempt = 1; ; attempt += 1) {
+        const fresh = await api.getConfig();
+        const next = structuredClone(fresh);
+        mutator(next);
+        try {
+          const updated = await api.saveConfig(next, configTag(fresh));
+          // The open form may be saved later only if nobody else changed the config meanwhile
+          if (formTag === configTag(fresh)) formTag = configTag(updated);
+          rawConfig = updated;
+          return updated;
+        } catch (err) {
+          if (err.code !== "config_changed" || attempt === 3) throw err;
+        }
+      }
+    });
+    configQueue = job.catch(() => {});
+    return job;
+  }
+
   async function saveLibraryConfig(mutator) {
-    const fresh = await api.getConfig();
-    const next = structuredClone(fresh);
-    next.library = next.library || { sample_root: null, plugin_roles: {} };
-    next.library.plugin_roles = next.library.plugin_roles || {};
-    mutator(next.library);
-    const updated = await api.saveConfig(next);
-    rawConfig = updated;
+    const updated = await patchConfig((next) => {
+      next.library = next.library || { sample_root: null, plugin_roles: {} };
+      next.library.plugin_roles = next.library.plugin_roles || {};
+      mutator(next.library);
+    });
     if (draftConfig) {
       draftConfig.library = structuredClone(
         updated.library || { sample_root: null, plugin_roles: {} },
@@ -1963,14 +1986,13 @@ export function createSettingsController({
     draftConfig.updates = draftConfig.updates || { check: true, auto_install: false };
     draftConfig.updates[key] = value;
 
-    const payload = structuredClone(rawConfig);
-    payload.updates = { ...(payload.updates || { check: true, auto_install: false }), [key]: value };
     updateToggleBusy = true;
     updateError = "";
     render();
     try {
-      const updated = await api.saveConfig(payload);
-      rawConfig = updated;
+      const updated = await patchConfig((next) => {
+        next.updates = { ...(next.updates || { check: true, auto_install: false }), [key]: value };
+      });
       if (updated?.updates) {
         draftConfig.updates = { ...updated.updates };
       }
@@ -2334,7 +2356,7 @@ export function createSettingsController({
       el(
         "span",
         "dim small",
-        "Boşsa FL'nin son açılanlar listesinden bulunur. Aynı adda birden çok proje varsa burada seç.",
+        "Boşsa FL'nin son açılanlar listesinden bulunur. Aynı adda birden çok proje varsa projeyi FL'de farklı adla kaydet.",
       ),
     );
 
@@ -2401,7 +2423,8 @@ export function createSettingsController({
       savedNotice = "";
       render();
       try {
-        const updated = await api.saveConfig(draft);
+        await configQueue;
+        const updated = await api.saveConfig(draft, formTag);
         rawConfig = updated;
         resetDraft(updated);
         savedNotice = "Ayarlar kaydedildi.";

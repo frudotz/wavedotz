@@ -55,8 +55,12 @@ def bind(port: int) -> socket.socket:
 def show(home: Path, link: dict, browser: bool) -> None:
     """Küçük pencere ve ikon; kullanılamıyorsa ya da istenmişse normal tarayıcı sekmesi."""
     from . import widget
-    if browser or not widget.spawn(home):
-        webbrowser.open(url(link))
+    try:
+        if not browser and widget.spawn(home):
+            return
+    except OSError:
+        logging.exception("küçük pencere açılamadı")
+    webbrowser.open(url(link))
 
 
 def serve(home: Path, port: int, open_panel: bool, idle_exit: bool, browser: bool = False) -> int:
@@ -98,7 +102,10 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool, browser: boo
         while not server.started:
             time.sleep(0.1)
         if open_panel:
-            show(home, link, browser)
+            try:
+                show(home, link, browser)
+            except Exception:  # panel açılmasa da servis kapanışını izlemeye devam et
+                logging.exception("panel açılamadı")
         while not server.should_exit:
             time.sleep(1)
             if services.stopping.is_set():
@@ -140,16 +147,20 @@ def auto_update(home: Path, restart: list[str]) -> bool:
         return True
     update.write_state(home, installing=time.time())
     held.close()
-    if (home / "auralith.db").is_file():
-        from .storage import maintenance
-        from .storage.db import Database
-        from .core.config import vault_dir
-        db = Database(home / "auralith.db")
-        try:
-            maintenance.backup(db, home, vault_dir(home, cfg_load(home)))
-        finally:
-            db.close()
-    update.spawn(home, tag, restart)
+    try:
+        if (home / "auralith.db").is_file():
+            from .storage import maintenance
+            from .storage.db import Database
+            from .core.config import vault_dir
+            db = Database(home / "auralith.db")
+            try:
+                maintenance.backup(db, home, vault_dir(home, cfg_load(home)))
+            finally:
+                db.close()
+        update.spawn(home, tag, restart)
+    except Exception:
+        update.write_state(home, installing=0)  # sonraki açılış "kuruluyor" sanmasın
+        raise
     return True
 
 

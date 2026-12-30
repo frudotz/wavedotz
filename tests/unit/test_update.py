@@ -244,3 +244,45 @@ def test_second_launch_does_not_start_a_second_install(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "unsupported", lambda: "")
     monkeypatch.setattr(update, "spawn", lambda *a: spawned.append(a))
     assert cli.auto_update(tmp_path, []) and cli.auto_update(tmp_path, []) and len(spawned) == 1
+
+
+# --- dördüncü inceleme (2026-12-30) ---
+@pytest.mark.parametrize("when", [("diff", "--name-only"), ("update-ref", "-m")])
+def test_nothing_can_be_staged_while_files_are_switched(repos, monkeypatch, when):
+    up, me = repos
+    real, tried = update.Repo.run, []
+
+    def run(self, *args, **k):
+        if args[:2] == when and (me / ".git/index.lock").exists():
+            (me / "README.md").write_text("özel", encoding="utf-8")
+            r = subprocess.run(["git", "-C", str(me), "add", "README.md"], capture_output=True)
+            (me / "README.md").unlink()
+            tried.append(r.returncode)
+        return real(self, *args, **k)
+    monkeypatch.setattr(update.Repo, "run", run)
+    install(up, me)
+    assert tried and all(tried)  # git kilidi yüzünden reddedildi: kullanıcı görür, sessiz kayıp olmaz
+    assert not (me / ".git/index.lock").exists() and git(me, "status", "--porcelain") == ""
+
+
+def test_running_git_command_stops_update(repos):
+    up, me = repos
+    head = git(me, "rev-parse", "HEAD")
+    (me / ".git/index.lock").write_text("")
+    with pytest.raises(update.UpdateError, match="index.lock"):
+        install(up, me)
+    assert (me / ".git/index.lock").exists() and git(me, "rev-parse", "HEAD") == head
+
+
+def test_failed_start_of_installer_is_retried(tmp_path, monkeypatch):
+    from auralith import __main__ as cli
+    (tmp_path / "config.yaml").write_text("updates: {auto_install: true}")
+    update.write_state(tmp_path, latest="v9.0.0")
+    monkeypatch.setattr(update, "unsupported", lambda: "")
+
+    def broken(*_):
+        raise OSError("başlatılamadı")
+    monkeypatch.setattr(update, "spawn", broken)
+    with pytest.raises(OSError):
+        cli.auto_update(tmp_path, [])
+    assert not update.read_state(tmp_path)["installing"]

@@ -149,29 +149,45 @@ class Repo:
         """Çalışma klasörünü `before` ağacından `after` ağacına, HEAD'i `head`'e taşır.
 
         Hata olursa yalnız bizim değiştirdiğimiz dosyalar geri konur; bu sırada düzenlenen dosyaya dokunulmaz."""
-        self._refuse_half_staged()  # denetimden sonra hazırlanan içerik de kaybolmasın
-        self.run("read-tree", before)
-        self.run("update-index", "-q", "--refresh", ok=(0, 1))
+        index = Path(self.out("rev-parse", "--absolute-git-dir")) / "index"
+        held = index.with_name("index.lock")
+        try:  # git'in kendi kilidi: iş bitene kadar kimse dosya hazırlayamaz (git add)
+            os.close(os.open(held, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError as e:
+            raise UpdateError("Depoda başka bir git işlemi sürüyor (index.lock); bitince yeniden dene.") from e
         try:
-            self.run("read-tree", "-m", "-u", before, after)
+            self._refuse_half_staged()
+            with tempfile.TemporaryDirectory() as t:
+                work = Path(t) / "index"
+                self._move(before, after, head, old_head, {"GIT_INDEX_FILE": str(work)})
+                try:
+                    self.run("read-tree", head, GIT_INDEX_FILE=str(work))
+                    self.run("update-index", "-q", "--refresh", ok=(0, 1), GIT_INDEX_FILE=str(work))
+                    shutil.copyfile(work, held)
+                    os.replace(held, index)
+                except (UpdateError, OSError):
+                    pass  # dosyalar ve HEAD yeni sürümde; yalnız git'in dizini eski kaldı
+        finally:
+            held.unlink(missing_ok=True)
+
+    def _move(self, before: str, after: str, head: str, old_head: str, index: dict[str, str]) -> None:
+        self.run("read-tree", before, **index)
+        self.run("update-index", "-q", "--refresh", ok=(0, 1), **index)
+        try:
+            self.run("read-tree", "-m", "-u", before, after, **index)
             self.run("update-ref", "-m", "auralith güncelleme", "HEAD", head, old_head)
         except UpdateError as e:
             if isinstance(e, GitTimeout):  # durdurulan kendi komutumuzun kilidi
                 git_dir = Path(self.out("rev-parse", "--absolute-git-dir"))
                 branch = self.run("symbolic-ref", "-q", "HEAD", ok=(0, 1)).stdout.strip()
-                for name in ("index", "HEAD", *([branch] if branch else [])):
+                for name in ("HEAD", *([branch] if branch else [])):
                     (git_dir / f"{name}.lock").unlink(missing_ok=True)
             try:
                 self._put_back(before, after)
             finally:  # HEAD'i yalnız biz taşıdıysak geri al; başkasının commit'ine dokunma
                 if head != old_head and self.out("rev-parse", "HEAD") == head:
                     self.run("update-ref", "HEAD", old_head, head)
-                self.run("reset", "-q", "--mixed")
             raise
-        try:
-            self.run("reset", "-q", "--mixed")
-        except UpdateError:
-            pass  # dosyalar ve HEAD yeni sürümde; yalnız git'in dizini eski kaldı
 
     def _put_back(self, before: str, after: str) -> None:
         rows = self.out("diff-tree", "-r", "-z", "--no-renames", before, after).split("\0")

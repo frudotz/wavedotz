@@ -18,7 +18,7 @@ class Bridge:
         self.mx = [dict(index=i, name=f"Insert {i}" if i else "Master", volume_db=0.0, pan=0.0, is_muted=False,
                         sends=[0] if i else None, slots=[]) for i in range(127)]
         self.pats = {1: "Pattern 1"}
-        self.notes = {(1, 0): [dict(midi=36, time_quarters=0.0, duration_quarters=1.0, velocity=.8, pan=.2, color=3,
+        self.notes = {(1, 0): [dict(midi=36, time_quarters=0.0, duration_quarters=1.0, velocity=.796875, pan=.2, color=3,
                                     slide=True, porta=False, muted=False, pitchofs=7, release=.4, fcut=.6, fres=.3)]}
         self.lie = False
         self.asleep = False
@@ -71,7 +71,11 @@ class Bridge:
                 self.notes[key] = [{**plain, **{k: v for k, v in n.items() if k not in ("time", "duration")},
                                     "midi": n["midi"] + self.lie, "time_quarters": n["time"],
                                     "duration_quarters": n["duration"]} for n in a["notes"]]
-        return {"ok": True, "state": {"notes": [dict(n) for n in self.notes.get(key, [])]}}
+        out = {"ok": True, "state": {"notes": [dict(n) for n in self.notes.get(key, [])]}}
+        for n in self.notes.get(key, []):  # gerçek FL 26.2.3: betik ham değeri, sonraki okuma 1/128 adımı görür
+            if "velocity" in n:
+                n["velocity"] = round(n["velocity"] * 128) / 128
+        return out
 
 
 @pytest.fixture
@@ -105,7 +109,7 @@ def test_writes_and_never_touches_source_file(fl):
     assert out.status == "applied", out
     assert (b.tempo, b.mx[2]["volume_db"], b.ch[0]["fx_track"]) == (150, -4, 9)
     [n] = b.notes[(1, 0)]
-    assert (n["midi"], n["time_quarters"], n["duration_quarters"], n["velocity"]) == (40, .5, .25, .6) and flp.read_bytes() == b"FLhd-v1"
+    assert (n["midi"], n["time_quarters"], n["duration_quarters"], n["velocity"]) == (40, .5, .25, 77 / 128) and flp.read_bytes() == b"FLhd-v1"
 
 
 def test_unsaved_or_unknown_project_blocks_writing(fl):
@@ -492,3 +496,51 @@ def test_effect_slots_changed_by_user_stop_the_plan(fx):
     after(b, "mixer.loadEffect", lambda: b.mx[1].update(slots=[{"slot": i, "name": n} for i, n in
                                                               enumerate(("Gate", "EQ", b.shown_as))]))
     assert go().status == "needs_human" and b.tempo == 140
+
+
+# --- dördüncü inceleme (2026-12-30) ---
+@pytest.mark.parametrize("edit", [{"muted": True}, {"color": 12}, {"time_quarters": 0.515625}])
+def test_any_note_edit_right_after_import_is_kept(fl, edit):
+    b, gw, _ = fl
+    go, real = planned(gw, NOTES, TEMPO), gw.daw.piano_roll
+
+    def roll(actions, **k):
+        out = real(actions, **k)
+        if actions[0]["action"] == "import_notes":
+            b.notes[(1, 0)][0].update(edit)
+        return out
+    gw.daw.piano_roll = roll
+    assert go().status == "needs_human"
+    kept = b.notes[(1, 0)][0]
+    assert edit.items() <= kept.items() and b.tempo != 150
+
+
+def test_change_below_read_precision_is_not_rewritten(fl):
+    b, gw, _ = fl
+    go, real = planned(gw, TEMPO, {"type": "set_mixer_volume", "track": 2, "volume_db": -1}), b.call
+
+    def call(action, **p):
+        if action == "mixer.setVolumeDb":
+            b.ch[1]["pan"] = 0.0005
+            return {"ok": False, "error": "x"}
+        return real(action, **p)
+    b.call = call
+    assert go().status == "restored" and b.ch[1]["pan"] == 0.0005
+
+
+def test_wrong_effect_is_never_counted_as_applied(fx):
+    b, gw, _ = fx
+    b.shown_as = "Delay"
+    out = planned(gw, EFFECT, TEMPO)()
+    assert out.status == "needs_human" and "Delay" in out.message and b.tempo != 150
+
+
+def test_load_reply_and_project_must_agree(fx):
+    b, gw, _ = fx
+    real = b.call
+
+    def call(action, **p):
+        r = real(action, **p)
+        return {"ok": True, "loaded": [{"name": "Delay"}]} if action == "mixer.loadEffect" else r
+    b.call = call
+    assert planned(gw, EFFECT, TEMPO)().status == "needs_human" and b.tempo != 150

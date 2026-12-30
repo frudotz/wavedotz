@@ -131,7 +131,8 @@ def inventory(database: Path, overrides: dict[str, str] | None = None) -> list[P
             external = ("%flpath%" not in binary.lower() if binary else f.parent.name not in ("Fruity", "New")) \
                 and vendor != "Image-Line"
             role, source = classify(name, kind, curated.get(f.stem.casefold(), ""))
-            if chosen.get(name.casefold()) in ROLES:
-                role, source = chosen[name.casefold()], "user"
+            pick = chosen.get(name.casefold())
+            if pick in ROLES and (pick == "unknown" or (pick in GENERATOR_ROLES) == (kind == "generator")):
+                role, source = pick, "user"
             out[key] = Plugin(name, kind, external, vendor, role, source, f)
     return sorted(out.values(), key=lambda p: (p.kind, not p.external, p.role, p.name.casefold()))

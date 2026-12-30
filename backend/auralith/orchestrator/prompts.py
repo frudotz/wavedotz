@@ -114,7 +114,8 @@ def build_critic(req: RunRequest, snap: Snapshot, plan: Plan, metrics: dict | No
              'ÇIKTI: yalnız tek bir JSON nesnesi: {"must_fix": [str], "notes": [str]}\n'
              "must_fix yalnız öneri böyle uygulanırsa isteği bozacak somut hatalar içindir; yoksa boş bırak. "
              "Kullanıcının dilinde, kısa yaz.",
-             "DURUM: " + compact_snapshot(snap), "ÖNERİ: " + plan.proposal.model_dump_json()]
+             "DURUM: " + compact_snapshot(snap), "ÖNERİ: "
+             + plan.proposal.model_dump_json(exclude={"operations": {"__all__": {"preset"}}})]
     if metrics:
         parts.append("ÖLÇÜM (son render): " + _json(metrics))
     return "\n\n".join([*parts, "İSTEK: " + req.prompt])

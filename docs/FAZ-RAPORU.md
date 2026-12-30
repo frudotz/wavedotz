@@ -36,7 +36,7 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | 8 Mastering | CONDITIONAL | Ölçülen hedefler sınanıyor. Bağımsız dinleme yapılmadı |
 | 9 Yayın | CONDITIONAL | Kurulum, açılış ve kaldırma aynı makinede temiz klasörde çalıştı. Başka bilgisayarda denenmedi |
 
-Testler: 237 geçti; gerçek FL testleri ayrı çalıştırılır. Üç bağımsız incelemenin bulguları düzeltildi, regresyon testleri eklendi. Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
+Testler: 251 geçti; gerçek FL testleri ayrı çalıştırılır. Dört bağımsız incelemenin veri kaybı ve doğrulama bulguları düzeltildi, regresyon testleri eklendi. Maliyet ölçülmedi, CLI'lar ücret bildirmiyor.
 
 ## Açık riskler
 

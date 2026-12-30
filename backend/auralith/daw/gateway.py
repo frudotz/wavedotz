@@ -173,6 +173,7 @@ class Gateway:
                 wrong = ops.mismatches(expected, actual)
                 foreign = ops.foreign_changes(state, expected, actual)
                 if error or wrong or foreign:
+                    failure = error
                     error = error or "Geri okuma beklenen sonucu vermedi: " + "; ".join((wrong or foreign)[:3])
                     self.store.journal_end(key, "failed", error=error)
                     emit("operation.failed", op=op.type, target=d["target"], message=error)
@@ -180,8 +181,10 @@ class Gateway:
                         rev = self.store.add_revision(project_id, actual, "Çalışma sırasında elle değişiklik")
                         emit("manual_change.detected", revision=rev["number"],
                              message="Çalışma sırasında elle değişiklik yapıldı; yazma durdu.")
-                        return Outcome("needs_human", rev, done, "Çalışma sırasında projeyi elle değiştirdin. "
-                                       "Değişikliğin korunuyor; kalan işlemler yapılmadı.", foreign[:5])
+                        said = f"İşlem başarısız oldu: {failure} Projede beklenmeyen bir değişiklik de var, geri alma " \
+                               "yapılmadı; FL'de kontrol et." if failure else \
+                            "Çalışma sırasında projeyi elle değiştirdin. Değişikliğin korunuyor; kalan işlemler yapılmadı."
+                        return Outcome("needs_human", rev, done, said, foreign[:5])
                     return self._roll_back(project_id, base, actual, error, emit)
                 state, done = actual, done + 1
                 self.store.journal_end(key, "applied", d["after"])

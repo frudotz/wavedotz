@@ -114,6 +114,21 @@ def _digest(notes: list[dict]) -> str:
     return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
+def _same_notes(wrote: list[dict], read: list[dict]) -> bool:
+    """FL 0-1 aralığındaki değerleri kaydederken 1/128 adıma yuvarlar (26.2.3); gerisi birebir aynı olmalı."""
+    soft = ("velocity", "pan", "release", "fcut", "fres")
+    firm = [k for k in ("midi", "time_quarters", "duration_quarters", *NOTE_EXTRA) if k not in soft]
+
+    def key(n: dict) -> str:
+        return json.dumps([round(n[k], 4) if isinstance(n.get(k), float) else n.get(k) for k in firm])
+
+    def level(n: dict) -> list[float]:
+        return [n.get(k) if n.get(k) is not None else -1.0 for k in soft]
+    a, b = (sorted(((key(n), level(n)) for n in rows)) for rows in (wrote, read))
+    return len(a) == len(b) and all(
+        x[0] == y[0] and all(abs(p - q) <= 1 / 128 for p, q in zip(x[1], y[1])) for x, y in zip(a, b))
+
+
 def _clamp(v: Any, low: float, high: float, default: float) -> float:
     if not isinstance(v, int | float) or math.isnan(v):
         return default
@@ -280,7 +295,10 @@ class FlMcpDaw:
         loaded = r.get("loaded") or []
         if len(loaded) != 1:
             raise DawError(f"FL '{name}' yerine {len(loaded)} efekt bildirdi.")
-        return str(loaded[0]["name"])
+        shown = str(loaded[0]["name"])
+        if not ops.same_plugin(name, shown):
+            raise DawError(f"FL '{name}' yerine '{shown}' yükledi.")
+        return shown
 
     def _roll(self, pattern: int, channel: int, actions: list[dict]) -> list[dict]:
         """İşlemleri çalıştırır; hedefteki notaların ham durumunu (pan, renk, slide… dahil) döndürür."""
@@ -340,10 +358,12 @@ class FlMcpDaw:
             if remember:
                 self._undo.append(entry)
             # import_notes betikte hata olursa eski notaları kendisi geri koyar
-            self._roll(pattern, channel, [{"action": "import_notes", "clear_first": True, "notes": [
+            wrote = self._roll(pattern, channel, [{"action": "import_notes", "clear_first": True, "notes": [
                 {**{k: n[k] for k in NOTE_EXTRA if n.get(k) is not None}, "midi": n["midi"],
                  "time": n["time_quarters"], "duration": n["duration_quarters"]} for n in notes]}])
             actual = self._export(pattern, channel)
+            if not _same_notes(wrote, actual):  # araya giren düzenleme (renk, susturma, küçük kaydırma dahil)
+                raise DawError(f"Pattern {pattern} notaları yazma sırasında elle değiştirildi.")
 
             def rows(ns: list[dict], keys: set[str]) -> list[dict]:
                 return [{"pitch": n["midi"], "start_beat": float(n["time_quarters"]),
@@ -411,18 +431,21 @@ class FlMcpDaw:
                         raise DawError(f"Pattern {pattern} notaları bizim yazdığımız gibi değil; geri alma yapılmadı.")
                     self._replace(pattern, channel, notes, expect=written, remember=False)
                 self._undo.pop()
-            if now.tempo_bpm != want.tempo_bpm:
+
+            def differs(a: Any, b: Any) -> bool:  # okuma yuvarlaması kadar farkı biz yazmadık
+                return bool(ops.mismatches(a, b, exact=True))
+            if differs(now.tempo_bpm, want.tempo_bpm):
                 self._call("transport.setTempo", bpm=want.tempo_bpm)
             for a, b in zip(now.channels, want.channels):
                 for field, action, arg in (("volume", "channels.setVolume", "volume"), ("pan", "channels.setPan", "pan"),
                                            ("muted", "channels.mute", "muted"), ("name", "channels.setName", "name"),
                                            ("mixer_track", "channels.routeToMixer", "mixer_track")):
-                    if getattr(a, field) != getattr(b, field):
+                    if differs(getattr(a, field), getattr(b, field)):
                         self._call(action, index=b.index, **{arg: getattr(b, field)})
             for a, b in zip(now.mixer, want.mixer):
                 for field, action, arg in (("volume_db", "mixer.setVolumeDb", "db"), ("pan", "mixer.setPan", "pan"),
                                            ("muted", "mixer.mute", "muted"), ("name", "mixer.setName", "name")):
-                    if getattr(a, field) != getattr(b, field):
+                    if differs(getattr(a, field), getattr(b, field)):
                         self._call(action, track=b.index, **{arg: getattr(b, field)})
             added = [f"{a.name}: {', '.join((Counter(a.plugins) - Counter(b.plugins)).elements())}"
                      for a, b in zip(now.mixer, want.mixer) if Counter(a.plugins) - Counter(b.plugins)]

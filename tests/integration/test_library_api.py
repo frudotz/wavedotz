@@ -43,3 +43,15 @@ def test_unknown_role_is_rejected_and_plugin_list_is_served(studio):
 def test_run_without_samples_has_no_kit(studio):
     st = studio({"summary": "tamam", "operations": []})
     assert st.http.post(f"/v1/runs/{st.run()['id']}/kit", json={}).status_code == 409
+
+
+def test_stale_config_cannot_bring_back_a_removed_permission(studio):
+    st = studio()
+    first = st.http.get("/v1/config")
+    cfg, tag = first.json(), first.headers["etag"]
+    ok = st.http.put("/v1/config", json={**cfg, "library": {"sample_root": None, "plugin_roles": {"A": "eq"}}},
+                     headers={"If-Match": tag})
+    assert ok.status_code == 200 and ok.headers["etag"] != tag
+    late = st.http.put("/v1/config", json=cfg, headers={"If-Match": tag})
+    assert late.status_code == 409 and late.json()["error"]["code"] == "config_changed"
+    assert st.http.get("/v1/config").json()["library"]["plugin_roles"] == {"A": "eq"}
