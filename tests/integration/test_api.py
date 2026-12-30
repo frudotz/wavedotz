@@ -175,3 +175,37 @@ def test_config_validation_import_consent_and_backup(studio, tmp_path):
 @pytest.mark.parametrize("body", [{"prompt": ""}, {"prompt": "x", "shell": "dir"}, {"prompt": "x", "mode": "god"}])
 def test_invalid_requests(studio, body):
     assert studio().http.post("/v1/runs", json=body).status_code == 422
+
+
+def test_liked_change_saves_and_disliked_does_not(studio):
+    import json
+    change = {"summary": "Tempo", "operations": [{"type": "set_tempo", "bpm": 150}]}
+
+    def say(verdict):
+        return json.dumps({"summary": "Tamam", "verdict": verdict, "operations": []})
+    st = studio(say("liked"), json.dumps(change), say("disliked"), say("liked"))
+    saves, daw = [], st.s.daw
+    daw.save = lambda: (saves.append(1), setattr(daw.state, "dirty", False))
+    daw.state.dirty = True
+    st.run("çok iyi")
+    assert not saves  # ortada beğenilecek bir değişiklik yok
+    run = st.run("Tempoyu değiştir")
+    if run["status"] == "awaiting_approval":
+        run = st.decide(run)
+    daw.state.dirty = True
+    st.run("beğenmedim")
+    assert run["status"] == "done" and not saves
+    fid = {"revision_id": st.s.store.project(run["project_id"])["active_revision_id"], "decision": "approve"}
+    assert "kaydedildi" in st.http.post("/v1/feedback", json=fid).json()["saved"] and len(saves) == 1
+
+
+def test_praise_right_after_a_change_saves(studio):
+    import json
+    st = studio(json.dumps({"summary": "Tempo", "operations": [{"type": "set_tempo", "bpm": 150}]}),
+                json.dumps({"summary": "Sevindim", "verdict": "liked", "operations": []}))
+    run = st.run("Tempoyu değiştir")
+    if run["status"] == "awaiting_approval":
+        run = st.decide(run)
+    st.s.daw.state.dirty = True
+    run = st.run("çok iyi oldu")
+    assert "kaydedildi" in run["summary"] and "project.saved" in st.types(run) and not st.s.daw.state.dirty

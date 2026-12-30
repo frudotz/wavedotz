@@ -32,7 +32,7 @@
 | GET /v1/artifacts?project_id= | | `[Artifact]` |
 | GET /v1/artifacts/{id}/audio | | WAV. `<audio>` başlık gönderemediği için panel fetch + blob URL kullanır |
 | POST /v1/ab | `{a_artifact_id, b_artifact_id}` | `{a_gain_db, b_gain_db, target_lufs}`; seviye eşitleme için |
-| POST /v1/feedback | `FeedbackIn` | `{id, candidate:Preference\|null}` |
+| POST /v1/feedback | `FeedbackIn` | `{id, candidate:Preference\|null, saved:str\|null}`; `approve` açık projeyi kaydeder, `saved` sonucun metnidir |
 | GET /v1/memory/search?q=&genre= | | `[MemoryHit]` |
 | GET /v1/memory/preferences | | `[Preference]` |
 | POST /v1/memory/preferences/{id}/review | `{decision:"confirm"\|"reject"\|"deprecate"}` | `Preference` |
@@ -57,7 +57,7 @@ Run      = {id, project_id, prompt, mode, status, base_revision, summary, error,
             budget:{max_calls,max_revisions,max_seconds}, calls_used,
             result_revision_id|null}
 Plan     = {id, run_id, base_revision, risk, needs_approval, proposal:Proposal, diff:[{op, target, before, after}]}
-Proposal = {summary, operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
+Proposal = {summary, verdict:"liked"|"disliked"|null, operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
 Artifact = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
 ```
 
@@ -65,7 +65,7 @@ Run durumları: `queued, running, awaiting_approval, awaiting_human, done, faile
 
 Olay tipleri: `run.started, task.started, task.completed, plan.ready, approval.requested, approval.resolved,
 checkpoint.created, operation.applied, operation.failed, verify.completed, render.ready, analysis.ready,
-restore.completed, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
+restore.completed, project.saved, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
 `operation.applied`: `op, target, before, after`. `operation.failed`: `op, target, message`. `plan.ready`: `plan_id, risk`.
 Ölçüm sorunları `analysis.metrics.problems` içindedir.
 `data.message` varsa kullanıcıya gösterilecek kısa Türkçe metindir. `task.*` olaylarında `data.role`, `data.provider`.

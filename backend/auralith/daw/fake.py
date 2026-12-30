@@ -74,8 +74,9 @@ class FakeDaw:
         shutil.move(tmp, f)
         return f
 
-    def saved_state(self) -> None:
-        return None
+    def save(self) -> None:
+        self._need()
+        self.state.dirty = False
 
     def note_digest(self, pattern: int, channel: int) -> None:
         return None

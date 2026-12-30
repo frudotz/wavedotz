@@ -6,4 +6,4 @@ Durum: kabul, 2026-12-30
 
 **Neden.** Nota, dosya adı ve model çıktısı güvenilmez veridir. Tek yazar olunca bayat plan reddi, onay, geri okuma ve geri dönüş tek yerde kalır.
 
-**Sonuç.** Yeni bir FL yeteneği eklemek; sözleşmeye işlem, `ops.py`'ye beklenen sonuç, adaptöre çağrı eklemek demektir. Köprünün kaydetme işlemi bilerek kapalıdır. Efekt yükleme (`load_effect`) açıktır ama FL API'si efekt kaldıramadığı için R3'tür: her modda onay ister ve geri alınamazsa kullanıcıya hangi efekti kaldıracağı yazılır.
+**Sonuç.** Yeni bir FL yeteneği eklemek; sözleşmeye işlem, `ops.py`'ye beklenen sonuç, adaptöre çağrı eklemek demektir. Köprünün kaydetme işlemini yalnız `Gateway.save` çağırır: kullanıcı son değişikliği beğendiğini söyleyince eski dosya yedeklenir, sonra proje kaydedilir. Efekt yükleme (`load_effect`) açıktır ama FL API'si efekt kaldıramadığı için R3'tür: her modda onay ister ve geri alınamazsa kullanıcıya hangi efekti kaldıracağı yazılır.

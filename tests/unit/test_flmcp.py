@@ -1,4 +1,6 @@
 """FL adaptörünün köprü sözleşmesi. Köprü taklittir; gerçek FL Studio kanıtı değildir."""
+from pathlib import Path
+
 import pytest
 
 from auralith.core.contracts import Budget, Mode, Proposal, RunRequest, Scope
@@ -46,6 +48,10 @@ class Bridge:
         if action == "patterns.select":
             self.selected = p["index"]
             return {}
+        if action == "project.save":
+            self.on_save()
+            self.dirty = False
+            return {"ok": True}
         self.dirty = True
         if action == "transport.setTempo":
             self.tempo = p["bpm"]
@@ -92,6 +98,7 @@ def fl(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     store = Store(Database(home / "a.db"), home)
+    b.on_save = lambda: flp.write_bytes(flp.read_bytes() + b"+")
     yield b, Gateway(store, FlMcpDaw(flp, b, b.roll, lambda: "sarki.flp", lambda name: [],
                                   roll_visible=lambda: b.roll_open)), flp
     store.db.close()
@@ -119,12 +126,8 @@ def test_writes_and_never_touches_source_file(fl):
     assert (n["midi"], n["time_quarters"], n["duration_quarters"], n["velocity"]) == (40, .5, .25, 77 / 128) and flp.read_bytes() == b"FLhd-v1"
 
 
-def test_unsaved_or_unknown_project_blocks_writing(fl):
+def test_unknown_project_blocks_writing(fl):
     b, gw, _ = fl
-    b.dirty = True
-    with pytest.raises(Unavailable, match="Ctrl"):
-        execute(gw, {"type": "set_tempo", "bpm": 150})
-    b.dirty = False
     gw.daw.window_name = lambda: "baska.flp"
     with pytest.raises(Unavailable, match="dosyası belirlenemedi"):
         execute(gw, {"type": "set_tempo", "bpm": 150})
@@ -271,20 +274,43 @@ def test_notes_edited_while_waiting_for_approval_are_kept(fl):
     b, gw, flp = fl
     go = planned(gw, NOTES)
     b.notes[(1, 0)][0]["midi"] = 58
-    b.dirty = True
-    with pytest.raises(Unavailable, match="Ctrl"):
-        go()
-    b.dirty = False
-    flp.write_bytes(b"FLhd-v2 kaydedildi")
-    with pytest.raises(StaleRevision, match="dosyası"):
+    with pytest.raises(StaleRevision, match="Hedef notalar"):
         go()
     assert b.notes[(1, 0)][0]["midi"] == 58
 
 
-def test_planning_does_not_read_notes_because_reading_dirties_the_project(fl):
-    b, gw, _ = fl
-    go = planned(gw, NOTES)
-    assert not b.dirty and go().status == "applied"
+def test_unsaved_project_is_edited_live_and_never_saved_by_itself(fl):
+    b, gw, flp = fl
+    assert planned(gw, NOTES, TEMPO)().status == "applied" and b.dirty
+    assert planned(gw, {"type": "set_mixer_volume", "track": 2, "volume_db": -1})().status == "applied"
+    assert b.dirty and flp.read_bytes() == b"FLhd-v1"
+
+
+def test_save_keeps_a_backup_of_the_old_file(fl):
+    b, gw, flp = fl
+    execute(gw, TEMPO)
+    said = gw.save(gw.last_project)
+    assert not b.dirty and flp.read_bytes() == b"FLhd-v1+"
+    assert Path(said.split("yedeği: ")[1]).read_bytes() == b"FLhd-v1"
+    assert gw.save(gw.last_project) == "Proje zaten kayıtlı."
+
+
+def test_failed_save_is_reported(fl, monkeypatch):
+    b, gw, flp = fl
+    execute(gw, TEMPO)
+    b.call = (lambda real: lambda action, **p: {"ok": False, "error": "x"} if action == "project.save"
+              else real(action, **p))(b.call)
+    with pytest.raises(Unavailable, match="kaydedilemedi"):
+        gw.save(gw.last_project)
+    assert flp.read_bytes() == b"FLhd-v1"
+
+
+def test_never_saved_revision_is_not_offered_as_a_file(fl):
+    b, gw, flp = fl
+    execute(gw, TEMPO)
+    execute(gw, {"type": "set_tempo", "bpm": 155})
+    with pytest.raises(Unavailable, match="hiç kaydedilmemişti"):
+        gw.restore(gw.store.revision_no(gw.last_project, 2)["id"])
 
 
 def test_sleeping_script_is_woken_before_reporting_disconnected(fl):
@@ -294,15 +320,13 @@ def test_sleeping_script_is_woken_before_reporting_disconnected(fl):
     assert gw.daw.connected()
 
 
-def test_existing_checkpoint_does_not_allow_writing_to_unsaved_project(fl):
+def test_unsaved_project_still_rolls_back(fl):
     b, gw, _ = fl
     real = b.call
     b.call = lambda action, **p: {"ok": False, "error": "x"} if action == "transport.setTempo" else real(action, **p)
     assert planned(gw, TEMPO)().status == "restored"
-    b.call, b.dirty = real, True
-    with pytest.raises(Unavailable, match="Ctrl"):
-        planned(gw, {"type": "set_mixer_volume", "track": 2, "volume_db": -1})()
-    assert b.mx[2]["volume_db"] == 0
+    out = planned(gw, {"type": "set_mixer_volume", "track": 2, "volume_db": -1}, NOTES, TEMPO)()
+    assert out.status == "restored" and b.mx[2]["volume_db"] == 0 and b.notes[(1, 0)][0]["midi"] == 36
 
 
 def test_user_edit_during_rollback_survives(fl):
@@ -379,7 +403,7 @@ def test_edit_right_after_copy_blocks_writing(fl):
 
     def dirty(target, expected):
         out = real(target, expected)
-        b.dirty = True
+        b.ch[0]["pan"] = .5
         return out
     gw.daw.checkpoint = dirty
     with pytest.raises(Unavailable):
@@ -501,18 +525,10 @@ def test_user_notes_in_a_new_pattern_are_not_overwritten(fl):
     assert go().status == "needs_human" and b.notes[(2, 0)][0]["midi"] == 77
 
 
-def test_project_dirtied_during_the_last_read_blocks_writing(fl):
+def test_project_dirtied_during_the_read_is_reported_as_unsaved(fl):
     b, gw, _ = fl
-    go, real = planned(gw, TEMPO), gw.daw.checkpoint
-
-    def checkpoint(target, expected):
-        out = real(target, expected)
-        after(b, "project.metadata", lambda: setattr(b, "dirty", True))
-        return out
-    gw.daw.checkpoint = checkpoint
-    with pytest.raises(Unavailable):
-        go()
-    assert b.tempo == 140
+    after(b, "patterns.list", lambda: setattr(b, "dirty", True))
+    assert gw.daw.snapshot().dirty
 
 
 def test_silent_level_change_by_user_is_seen(fl):
