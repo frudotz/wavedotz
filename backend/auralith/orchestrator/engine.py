@@ -259,7 +259,8 @@ class Engine:
             snap = self.store.snapshot(project["active_revision_id"])
             return project, snap, self._complete(run, role, reason, prompts.build(
                 role, req, snap, self.gateway.capabilities(), hits, metrics, self._history(run), feedback,
-                library, layout, can_listen=not heard, can_audition=audition, params=params), [h.note_id for h in hits], deadline)
+                library, layout, can_listen=not heard, can_audition=audition, params=params,
+                written=self.store.written_notes(run["project_id"])), [h.note_id for h in hits], deadline)
         for left in range(budget["max_revisions"], -1, -1):
             project, snap, text = ask()
             try:

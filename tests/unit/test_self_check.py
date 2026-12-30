@@ -101,3 +101,12 @@ def test_recent_calls_are_counted(studio):
     st = studio({"summary": "x", "operations": []})
     st.run("merhaba")
     assert st.s.store.recent_calls() == {"agy": 1} and json.dumps(st.s.connected()) in ('["agy"]', "[]")
+
+
+def test_model_sees_the_notes_it_wrote_until_they_are_undone(studio):
+    st = studio(beat(0.77), {"summary": "Geri", "verdict": "undo", "operations": []}, {"summary": "x", "operations": []})
+    finish(st, st.run("ritim yaz"))
+    assert "geri alındı" in st.run("geri al")["summary"]
+    st.run("merhaba")
+    said = ["YAZDIĞIN NOTALAR (" in p for p in st.model.prompts]
+    assert said == [False, True, False] and '{"1":{"0":[[60,0.0,1.0,0.77]]}}' in st.model.prompts[1]
