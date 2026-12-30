@@ -1881,11 +1881,11 @@ export function createSettingsController({
         try {
           const updated = await api.saveConfig(next, configTag(fresh));
           // The open form may be saved later only if nobody else changed the config meanwhile
-          if (formTag === configTag(fresh)) formTag = configTag(updated);
-          rawConfig = updated;
-          if (draftConfig) {
-            // Same turn as formTag: a waiting form save must see both or neither
-            mutator(draftConfig);
+          // or reloaded it; values and version move together
+          if (formTag === configTag(fresh)) {
+            formTag = configTag(updated);
+            rawConfig = updated;
+            if (draftConfig) mutator(draftConfig);
           }
           return updated;
         } catch (err) {
@@ -1992,9 +1992,6 @@ export function createSettingsController({
       const updated = await patchConfig((next) => {
         next.updates = { ...(next.updates || { check: true, auto_install: false }), [key]: value };
       });
-      if (updated?.updates) {
-        draftConfig.updates = { ...updated.updates };
-      }
       if (onConfigSaved) await onConfigSaved(updated);
     } catch (err) {
       updateError = err.message || "Güncelleme ayarı kaydedilemedi.";

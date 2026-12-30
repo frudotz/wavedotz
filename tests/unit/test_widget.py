@@ -133,3 +133,14 @@ def test_click_after_window_was_closed_opens_a_new_one(widget, monkeypatch, tmp_
     widget.service = SimpleNamespace(poll=lambda: None)
     widget.toggle()  # açılırken ikinci tıklama yeni süreç başlatmaz
     assert len(started) == 1
+
+
+def test_browser_that_refuses_to_end_is_not_abandoned(widget, monkeypatch):
+    from auralith import widget as module
+
+    def slow(_):
+        raise module.subprocess.TimeoutExpired("msedge", 3)
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: pytest.fail("ikinci süreç açıldı"))
+    widget.panel, widget.shown, widget.service.wait = None, False, slow
+    widget.toggle()
+    assert widget.service and not widget.shown
