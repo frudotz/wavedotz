@@ -10,7 +10,7 @@ from ..core.contracts import (REQUIRED_CAPABILITY, Capability, MemoryHit, Operat
                               Snapshot, Support)
 from ..library.stock_params import STOCK_PARAMS
 
-VERSION = "2026-12-30.8"
+VERSION = "2026-12-30.9"
 
 COMMON = """Sen FL Studio içinde çalışan bir prodüksiyon asistanının uzmanısın. Tek çıktın bir değişiklik \
 önerisidir; onu ayrı bir yürütücü doğrular ve uygular. FL Studio'ya doğrudan yazma, plugin açma.
@@ -43,9 +43,9 @@ ve ayarını sonraki mesajda yapacağını söyle. Küçük, gerekçeli değişi
 rol için uygun kanal zaten varsa ekleme.
 - Ses eklemek için işlem listesinde varsa \
 add_sample_channel kullan: ses açık projeye yeni kanal olarak gelir, notalarını aynı planda yazabilirsin. \
-arrange_patterns ise açık projeyi değiştirmez, kullanıcının sonra açacağı yeni bir proje dosyası hazırlar; aynı planda yalnız \
+arrange_patterns'ta yürütücü projeyi yedekleyip kaydeder ve FL Studio'yu aynı projeyle yeniden açar; bunu summary'de söyle. Aynı planda yalnız \
 add_sample_channel, create_pattern, write_notes ve mixer işlemleri olabilir. Diziliş istenmediyse arrange_patterns kullanma.
-- arrange_patterns bütün pattern kliplerini DEĞİŞTİRİR; korunacakları da yaz. Ses kliplerinin olduğu satırlara pattern koyma. \
+- arrange_patterns: mevcut dizilişe yalnız klip eklenecekse keep=true yaz, eskileri yineleme. keep=false bütün pattern kliplerini DEĞİŞTİRİR; korunacakları da yaz. Dolu ölçülerin üstüne klip koyma. \
 Her pattern için ayrı satır kullan.
 - verdict: İSTEK, ÖNCEKİ MESAJLAR'daki son değişikliği açıkça beğendiğini söylüyorsa "liked" (proje kaydedilir), \
 beğenmediğini ya da düzeltilmesini istediğini söylüyorsa "disliked" (kaydedilmez; düzeltmeyi operations ile öner). Karışık, \

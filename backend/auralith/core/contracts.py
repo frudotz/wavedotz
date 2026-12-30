@@ -210,7 +210,7 @@ class LoadEffect(Strict):
 
 
 class AddSampleChannel(Strict):
-    """Kütüphanedeki bir sesle yeni sampler kanalı. Açık projeye eklenir; arrange_patterns ile aynı plandaysa kopyaya."""
+    """Kütüphanedeki bir sesle yeni sampler kanalı. Açık projeye eklenir."""
     type: Literal["add_sample_channel"] = "add_sample_channel"
     channel: int = Field(ge=0, description="Son kanaldan sonraki ilk boş numara")
     sample: str = Field(min_length=1, max_length=40, description="SESLER listesindeki kimlik")
@@ -254,9 +254,11 @@ class Clip(Strict):
 
 
 class ArrangePatterns(Strict):
-    """Playlist'teki bütün pattern kliplerini bu listeyle değiştirir; ses ve otomasyon klipleri kalır."""
+    """Playlist'e pattern klipleri koyar; ses ve otomasyon klipleri hep kalır."""
     type: Literal["arrange_patterns"] = "arrange_patterns"
     clips: list[Clip] = Field(min_length=1, max_length=1000)
+    keep: bool = Field(default=False, description="true: mevcut klipler kalır, yalnız bunlar eklenir. "
+                                                  "false: bütün pattern klipleri bu listeyle değişir")
 
 
 Operation = Annotated[
@@ -278,7 +280,7 @@ REQUIRED_CAPABILITY = {
     "load_effect": "plugin.load", "load_instrument": "plugin.load", "set_plugin_param": "plugin.write",
     "add_sample_channel": "sample.load", "arrange_patterns": "playlist.write",
 }
-# Açık projede yapılamaz: böyle bir işlem içeren plan bütünüyle yeni bir proje dosyasına yazılır.
+# FL API'si yapamaz: böyle bir işlem içeren plan bütünüyle proje dosyasına yazılır ve FL yeniden açılır.
 FILE_ONLY = {"arrange_patterns"}
 IN_FILE = FILE_ONLY | {"add_sample_channel", "create_pattern", "write_notes", "set_mixer_volume", "set_mixer_pan",
                        "set_mixer_mute", "rename_mixer_track"}
