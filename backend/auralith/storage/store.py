@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -230,6 +231,21 @@ class Store:
                       "started_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                       (tid, run_id, role, provider, model, version, reason, "running", dumps(memory_ids), now()))
         return tid
+
+    def written_notes(self, pid: str) -> dict[int, dict[int, list[dict]]]:
+        """Auralith'in yazdığı ve geri alınmamış notalar: pattern -> kanal -> notalar. FL'den okunmaz."""
+        undone = [(int(m.group(1)), r["number"]) for r in self.db.all(
+            "SELECT number, reason FROM revisions WHERE project_id=?", (pid,))
+            if (m := re.fullmatch(r"Revizyon (\d+) geri yüklendi", r["reason"]))]
+        out: dict[int, dict[int, list[dict]]] = {}
+        for r in self.db.all(
+                "SELECT o.payload, o.expected_revision AS rev FROM operations o JOIN runs ON runs.id=o.run_id "
+                "WHERE runs.project_id=? AND o.type='write_notes' AND o.status='applied' "
+                "ORDER BY o.created_at, o.rowid", (pid,)):
+            if not any(to <= r["rev"] < at for to, at in undone):
+                op = json.loads(r["payload"])
+                out.setdefault(op["pattern"], {})[op["channel"]] = op["notes"]
+        return {p: {c: n for c, n in rows.items() if n} for p, rows in out.items() if any(rows.values())}
 
     def recent_calls(self) -> dict[str, int]:
         """Son 24 saatte sağlayıcı başına çağrı; iş dağıtımı bununla dengelenir."""
