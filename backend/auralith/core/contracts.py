@@ -280,7 +280,7 @@ REQUIRED_CAPABILITY = {
     "load_effect": "plugin.load", "load_instrument": "plugin.load", "set_plugin_param": "plugin.write",
     "add_sample_channel": "sample.load", "arrange_patterns": "playlist.write",
 }
-# FL API'si yapamaz: böyle bir işlem içeren plan bütünüyle proje dosyasına yazılır ve FL yeniden açılır.
+# FL API'si yapamaz: böyle bir işlem içeren plan bütünüyle proje dosyasına yazılır ve yeniden yüklenir.
 FILE_ONLY = {"arrange_patterns"}
 IN_FILE = FILE_ONLY | {"add_sample_channel", "create_pattern", "write_notes", "set_mixer_volume", "set_mixer_pan",
                        "set_mixer_mute", "rename_mixer_track"}
