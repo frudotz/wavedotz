@@ -148,7 +148,7 @@ def test_arrangement_changes_the_open_project_after_approval(studio):
     st.s.daw.state.dirty = True
     waiting = st.run("patternleri diz")
     assert waiting["status"] == "awaiting_approval" and st.s.daw.state.dirty  # onaydan önce kaydedilmez
-    assert "yeniden açılır" in waiting["plan"]["diff"][0]["after"]
+    assert "yeniden yüklenir" in waiting["plan"]["diff"][0]["after"]
     run = st.decide(waiting)
     assert run["status"] == "done" and run["result_revision_id"] and not st.s.daw.state.dirty
     assert "file.ready" in st.types(run) and "Son değişiklik geri alındı" in st.run("geri al")["summary"]

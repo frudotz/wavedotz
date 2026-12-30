@@ -7,10 +7,10 @@ FL'nin API sınırları yüzünden:
 - Açık proje yalnız kullanıcı sonucu beğenince kaydedilir. Kontrol noktası diskteki son kaydın
   kopyası ve canlı alanların okunmuş hâlidir; kaydedilmemiş değişiklikler kopyada yoktur.
 - Ses, FL'nin tarayıcısı üzerinden açık projeye eklenir (browser.py).
-- Playlist'e klip konamaz: proje yedeklenip kaydedilir, diziliş dosyaya yazılır (flp_file.py) ve FL aynı projeyle
-  yeniden açılır.
+- Playlist'e klip konamaz: proje yedeklenip kaydedilir, diziliş dosyaya yazılır (flp_file.py) ve FL projeyi
+  yeniden yükler.
 - Geri dönüş, bu oturumda değiştirdiğimiz alanları eski değerlerine yazar; oturum dışındaki revizyonda dosyanın
-  kopyası yerine konup FL yeniden açılır. Gateway sonucu geri okuyarak doğrular.
+  kopyası yerine konup proje yeniden yüklenir. Gateway sonucu geri okuyarak doğrular.
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ CAPS: dict[str, tuple[Support, str, str]] = {
     "pianoroll.write": (PART, "Nota betiğiyle; yazılan notalar geri okunur", "FL penceresi açık olmalı"),
     "pianoroll.read": (PART, "Yalnız yazma sırasında hedef kanal okunur", ""),
     "pattern.write": (PART, "Yeni pattern adlandırılır; FL API'si pattern silemez", "Elle sil"),
-    "playlist.write": (PART, "Yedeklenen proje dosyasına yazılır; FL aynı projeyle yeniden açılır", "Playlist'e elle diz"),
+    "playlist.write": (PART, "Yedeklenen proje dosyasına yazılır; FL projeyi yeniden yükler", "Playlist'e elle diz"),
     "channel.write": (OK, "Geri okunur", ""),
     "mixer.write": (OK, "Geri okunur", ""),
     "mixer.routing": (OK, "Kanal → mixer ataması geri okunur", ""),
@@ -65,7 +65,7 @@ CAPS: dict[str, tuple[Support, str, str]] = {
     "audio.capture": (OK, "Windows, yalnız FL Studio'nun sesini kaydeder", "WAV olarak dışa aktar"),
     "render": (NO, "FL açıkken komutla render alınamıyor", "WAV dışa aktarıp panelden ekle"),
     "checkpoint": (PART, "Son kaydedilen .flp'nin kopyası ve canlı alanlar", "Kaydedilmemiş değişiklik kopyada yok"),
-    "restore": (PART, "Değişen alanlar geri yazılır; eski revizyon için FL yeniden açılır", "Kopyayı FL'de elle aç"),
+    "restore": (PART, "Değişen alanlar geri yazılır; eski revizyon için proje yeniden yüklenir", "Kopyayı FL'de elle aç"),
     "manual_change_detection": (PART, "Notalar ve playlist dışındaki değişiklikler görülür", ""),
 }
 assert set(CAPS) == set(CAPABILITY_NAMES)
@@ -212,7 +212,7 @@ class FlMcpDaw:
             client, piano_roll = BridgeClient(timeout=10), file_bridge.stage_and_run
         self.client, self.piano_roll = client, piano_roll
         self.project_file, self.window_name, self.find = project_file, window_name, find
-        self.roll_visible, self.relaunch = roll_visible, relaunch
+        self.roll_visible, self.relaunch, self.reload = roll_visible, relaunch, self._reload
         # Bu oturumda yaptığımız ve alan alan geri yazılamayan adımlar, sırayla:
         # [notes, pattern, kanal, eski notalar, yazdığımızın özeti] | [pattern, no] | [channel] | [effect]
         # | [param, kanal, yuva, ayar no, eski değer, yazdığımız değer]
@@ -843,10 +843,33 @@ class FlMcpDaw:
                 flp_file.prepare(Path(snap.path), out, operations, len(snap.channels), self.find_sample, dry_run=dry_run)
                 return None if dry_run else self._reopen(out.read_bytes())
 
-    def _reopen(self, content: bytes) -> Snapshot:
-        """Açık projenin dosyasını değiştirir, FL'yi kapatıp aynı projeyle açar (FL açıkken dosya yenileyemiyor).
+    def _reload(self, path: Path) -> bool:
+        """FL'yi kapatmadan File menüsünden yeniden yükler (~2 sn). FL yüklemeyi bildirmediği için çalma modu (pattern/song)
+        işaret olarak çevrilir: proje dosyadan gelince eski değerine döner. Bu, projeyi kaydedilmemiş yapmaz."""
+        mode = self._call("transport.status").get("loop_mode")
+        if mode not in ("song", "pattern"):
+            return False
+        self._call("transport.setLoopMode", mode="pattern" if mode == "song" else "song")
+        time.sleep(0.3)
+        if not browser.Screen().reopen_recent():
+            self._call("transport.setLoopMode", mode=mode)
+            return False
+        end = time.monotonic() + REOPEN_WAIT
+        while time.monotonic() < end:
+            time.sleep(0.5)
+            try:
+                if self._call("transport.status").get("loop_mode") == mode and self.window_name() == path.name \
+                        and self._call("project.metadata").get("has_unsaved_changes") is False:
+                    time.sleep(1)
+                    return True
+            except DawError:
+                pass  # ağır proje yüklenirken köprü yanıt vermeyebilir
+        return False
 
-        Çağıran önce projeyi kaydeder ve yedekler. FL kapanmazsa eski dosya yerine konur."""
+    def _reopen(self, content: bytes) -> Snapshot:
+        """Açık projenin dosyasını değiştirir ve FL'ye yeniden yükletir; menüden olmazsa FL kapatılıp açılır.
+
+        Çağıran önce projeyi kaydeder ve yedekler. İkisi de olmazsa eski dosya yerine konur."""
         snap = self.snapshot()
         if not snap.path:
             raise DawError(NO_FILE)
@@ -859,7 +882,8 @@ class FlMcpDaw:
         old = path.read_bytes()
         _swap(path, content)
         try:
-            r = self.relaunch(path, lambda: self._call("project.changedFlag"))
+            r = {"ok": True} if self.reload(path) else \
+                self.relaunch(path, lambda: self._call("project.changedFlag"))
         except (OSError, ValueError, RuntimeError) as e:
             r = {"error": str(e)}
         if not r.get("ok"):

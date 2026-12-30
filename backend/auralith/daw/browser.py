@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import struct
 import time
+from collections import Counter
 from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
@@ -24,6 +25,7 @@ FOLDER = Path("Audio") / "Recorded" / "Auralith"  # FL'nin arama dizinine giren 
 HELPER = "auralithkanal"  # arama kutusu boşluk kabul etmez; ad başka hiçbir şeyle eşleşmemeli
 CHAR, KEYDOWN, KEYUP, LDOWN, LUP = 0x102, 0x100, 0x101, 0x201, 0x202
 DOWN, ENTER, ESC = 0x28, 0x0D, 0x1B
+RECENT = 13  # File menüsünde "Recent projects" altındaki ilk satırın sırası (26.2.3)
 
 
 def sampler(template: bytes, sample: Path, channel: int, cut_self: bool) -> bytes:
@@ -44,6 +46,16 @@ def sampler(template: bytes, sample: Path, channel: int, cut_self: bool) -> byte
     if not {199, 132, 192} <= seen:
         raise DawError("FL Studio'nun Sampler kaydı beklenen biçimde değil.")
     return template[:18] + struct.pack("<I", len(body)) + body
+
+
+def under_header(plain: list[int], lit: list[int]) -> bool:
+    """Seçili satır, menüdeki tek renkli başlık şeridinin ("Recent projects") hemen altında mı."""
+    rows = [y for y, (a, b) in enumerate(zip(plain, lit)) if a != b]
+    if len(plain) != len(lit) or len(rows) < 10 or rows[-1] - rows[0] >= len(rows) + 2:
+        return False
+    ground = Counter(plain).most_common(1)[0][0]
+    above = plain[max(0, rows[0] - 10):rows[0] - 1]
+    return len(above) == 9 and len(set(above)) == 1 and above[0] != ground
 
 
 class Screen:
@@ -131,6 +143,48 @@ class Screen:
             self.u.PostMessageW(menu, KEYDOWN, key, 1)
             self.u.PostMessageW(menu, KEYUP, key, 0xC0000001 - (1 << 32))
             time.sleep(0.15)
+
+    def _strip(self, hwnd: int) -> list[int]:
+        """Menünün sol kenarındaki piksel sütunu; yazı içermez."""
+        g = ctypes.WinDLL("gdi32")
+        for f in (self.u.GetWindowDC, g.CreateCompatibleDC, g.CreateCompatibleBitmap, g.SelectObject):
+            f.restype = ctypes.c_void_p
+        r = self._rect(hwnd)
+        h = r.bottom - r.top
+        dc = ctypes.c_void_p(self.u.GetWindowDC(wintypes.HWND(hwnd)))
+        mem = ctypes.c_void_p(g.CreateCompatibleDC(dc))
+        bmp = ctypes.c_void_p(g.CreateCompatibleBitmap(dc, r.right - r.left, h))
+        old = ctypes.c_void_p(g.SelectObject(mem, bmp))
+        try:
+            self.u.PrintWindow(wintypes.HWND(hwnd), mem, 2)
+            return [g.GetPixel(mem, 4, y) for y in range(h)]
+        finally:
+            g.SelectObject(mem, old)
+            g.DeleteObject(bmp)
+            g.DeleteDC(mem)
+            self.u.ReleaseDC(wintypes.HWND(hwnd), dc)
+
+    def reopen_recent(self) -> bool:
+        """File > Recent projects'teki ilk (açık) projeyi yeniden açar. Doğru satır doğrulanamazsa seçmeden kapatır."""
+        main = self.u.FindWindowW("TFruityLoopsMainForm", None)
+        bars = self._inside(main, "TNewMenu") if main else []
+        if len(bars) != 1 or self.menus():
+            return False
+        r = self._rect(bars[0])
+        self._click(bars[0], (r.bottom - r.top) // 2, (r.bottom - r.top) // 2)
+        time.sleep(0.8)
+        menus = self.menus()
+        if len(menus) == 1 and abs(self._rect(menus[0]).left - r.left) < 10:
+            plain = self._strip(menus[0])
+            self.press(menus[0], *[DOWN] * RECENT)
+            time.sleep(0.2)
+            if under_header(plain, self._strip(menus[0])):
+                self.press(menus[0], ENTER)
+                return True
+        for menu in menus:
+            self.press(menu, ESC)
+        time.sleep(0.5)
+        return False
 
 
 class ChannelLoader:
