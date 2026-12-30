@@ -18,6 +18,8 @@ const ROLE_LABELS = {
   critic: "Eleştirmen",
   listener: "Dinleyici",
   curator: "Küratör",
+  rhythm: "Ritim",
+  diagnosis: "Hata analizi",
 };
 
 const RUN_STATUS_LABELS = {
@@ -266,6 +268,9 @@ export function applyRunEvent(item, event) {
     case "file.ready":
     case "restore.completed":
       if (data.message) item.notices.push({ kind: "info", text: data.message });
+      break;
+    case "diagnosis.ready":
+      item.diagnosis = { text: data.message || "", url: data.url || "" };
       break;
     case "manual_change.detected":
     case "budget.limit":
@@ -840,6 +845,7 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
       el("div", "run-plan"),
       el("div", "run-kit"),
       errorSlot,
+      el("p", "diagnosis"),
       el("div", "run-feedback"),
       details,
     );
@@ -861,6 +867,7 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
     planSlot,
     kitSlot,
     errorSlot,
+    diagnosisSlot,
     feedbackSlot,
     detailsSlot,
   ] = resultRow.lastChild.children;
@@ -913,7 +920,17 @@ export function mountOrUpdateRun(container, existingNode, item, context, handler
   // 4. Steps
   renderSteps(stepsSlot, steps);
 
-  // 5. Notable notices
+  // 5. Error analysis and notable notices
+  const { text = "", url = "" } = item.diagnosis || {};
+  diagnosisSlot.hidden = !text;
+  diagnosisSlot.replaceChildren(text);
+  if (url.startsWith("https://github.com/")) {
+    const link = el("a", "credit-link", url.includes("/issues/new") ? "Kaydı aç ve gönder" : "Kaydı gör");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    diagnosisSlot.append(" ", link);
+  }
   if (item.notices.length) {
     noticesSlot.hidden = false;
     noticesSlot.replaceChildren(

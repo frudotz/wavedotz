@@ -2,15 +2,16 @@
 
 Her özellik sohbet mesajıyla kullanılır; ayrı özellik menüleri ya da düğmeleri yoktur.
 
-1. FL Studio'da projenin kayıtlı bir `.flp` dosyası olmalı (yeni projeyi bir kez `Ctrl+S` ile kaydet). Canlı değişiklikler kaydedilmemiş düzenleme varken de uygulanabilir; Playlist dizmeden önce Auralith projeyi yedekleyip kendisi kaydeder.
+1. Projeni FL Studio'da aç; kaydetmen gerekmez. Yalnız Playlist dizmek için projenin kayıtlı bir `.flp` dosyası olmalı; Playlist dizmeden önce Auralith projeyi yedekleyip kendisi kaydeder.
 2. Sohbete isteğini yaz: "Kick'i 2 dB kıs", "Pattern 2'ye 8 barlık bas yaz", "Mix nasıl duyuluyor, dinle", "Bu ritme kick ve snare ekleyip 16 ölçü diz".
-3. Planı incele. Küçük değişiklikler hemen uygulanır, orta ve üstü riskliler onay bekler.
+3. Geri alınabilen değişiklikler sorulmadan uygulanır. Beğenmezsen "geri al" yaz. Önce onay vermek istersen Copilot modunu seç.
 4. **Durdur** yeni işlemi engeller. Uygulanmış işlemler durur, revizyonlardan geri dönebilirsin.
 
 | Mod | Ne yapar |
 |---|---|
 | Salt okunur | Yalnız önerir |
-| Yardımcı, Birlikte | Düşük riski uygular, ötesini sorar |
+| Copilot | Küçük değişikliği uygular, ötesini sorar |
+| Birlikte (varsayılan) | Geri alınabilen her şeyi uygular |
 | Otonom | Uygular, render alır, ölçer. Yalnız render ve geri dönüş destekleniyorsa açılır (gerçek FL köprüsünde kapalıdır) |
 
 **Pencere ve sohbet balonu.** Kurulumda Windows Başlangıç klasörüne eklenen hafif bekçi (`auralith.watcher`) yalnız FL Studio penceresinin açılıp açılmadığına bakar, FL'ye dokunmaz. FL Studio açılınca ekranın sağ üstünde kristal sohbet balonu kendiliğinden gelir; rengi panelin kayıtlı temasıyla aynıdır. İkona tıklamak sohbet panelini açar veya kapatır, sürüklemek yerini değiştirir ve konumu saklanır. FL Studio'ya tıkladığında ikon ve panel üstte kalır; başka bir programa geçtiğinde ikon gizlenir, panel arkaya iner. FL Studio kapanınca (panel açık değilse) kendiliğinden gelen ikon da kapanır.
@@ -30,11 +31,11 @@ Her özellik sohbet mesajıyla kullanılır; ayrı özellik menüleri ya da dü�
 
 **Ses kütüphanesi, ses kanalı ekleme ve Playlist dizme.** **Ayarlar > Ses kütüphanesi**'nden drum kit ve sample pack'lerinin ana klasörünü seç; seçmezsen kurulu FL Studio'nun `Data` klasörü kullanılır. Dosyaların değişmez.
 - Sohbetten ses istediğinde açık projeye yeni kanal olarak eklenir. Şarkı çalmıyorken iste; FL'nin tarayıcısı görünür ve **ALL** sekmesinde olmalı. Ses dosyaların kopyalanmaz ve adları değişmez; proje sesi kendi konumundan okur, bu yüzden pack klasörünü taşırsan FL sesi bulamayabilir. Beğenmezsen "geri al" yaz. FL, eklenen seste **Cut itself**'i açar: yeni nota öncekini keser (808 ve davul için uygundur). Akor ya da uzayan notalar üst üste binsin istiyorsan kanalda elle kapat.
-- Playlist dizme istediğinde planı onaylarsın; Auralith projeyi yedekleyip kaydeder, dizilişi proje dosyasına yazar ve FL Studio'ya yeniden yükletir (denemede birkaç saniye). O sırada FL'ye dokunma. Menüden yüklenemezse FL kapatılıp aynı projeyle açılır. Açık bir soru penceresi varsa ya da FL kapanmazsa dosyan eski hâline döner. Beğenmezsen "geri al" yaz; proje bir kez daha yeniden yüklenir. Bir planda en çok 16 ses kanalı eklenebilir; aynı planda yalnız pattern, nota ve mixer işlemleri yer alabilir.
+- Playlist dizme istediğinde Auralith projeyi yedekleyip kaydeder, dizilişi proje dosyasına yazar ve FL Studio'ya yeniden yükletir (denemede birkaç saniye). O sırada FL'ye dokunma. Menüden yüklenemezse FL kapatılıp aynı projeyle açılır. Açık bir soru penceresi varsa ya da FL kapanmazsa dosyan eski hâline döner. Beğenmezsen "geri al" yaz; proje bir kez daha yeniden yüklenir. Bir planda en çok 16 ses kanalı eklenebilir; aynı planda yalnız pattern, nota ve mixer işlemleri yer alabilir.
 - Model yalnız ses listesi önerdiyse **Kit klasörünü aç** seçilen sesleri tek klasöre kopyalar; Channel Rack'e sürükleyebilirsin.
 - Enstrüman da isteyebilirsin ("bir synth lead ekle"); yeni kanala varsayılan sesiyle gelir.
 
-**Pluginler.** Kurulu pluginler FL'nin Plugin Manager kayıtlarından okunur ve işlevlerine ayrılır (EQ, kompresör, reverb…). Harici efektin varsa stock yerine o önerilir. Yanlış ya da "Bilinmiyor" görünen işlevi Ayarlar'dan düzelt. Yeni plugin kurunca önce FL'de Plugin Manager ile tara. Efekt ve enstrüman eklemek onay ister; bir planda en çok 3 plugin eklenir. Auralith takılı pluginlerin ayarlarını da değiştirebilir ("kick'in EQ'sunda 200 Hz'i 3 dB kıs"). Yeni eklenen harici efektin ayarı sonraki mesajda yapılır.
+**Pluginler.** Kurulu pluginler FL'nin Plugin Manager kayıtlarından okunur ve işlevlerine ayrılır (EQ, kompresör, reverb…). Harici efektin varsa stock yerine o önerilir. Yanlış ya da "Bilinmiyor" görünen işlevi Ayarlar'dan düzelt. Yeni plugin kurunca önce FL'de Plugin Manager ile tara. Bir planda en çok 3 plugin eklenir. Auralith takılı pluginlerin ayarlarını da değiştirebilir ("kick'in EQ'sunda 200 Hz'i 3 dB kıs"). Yeni eklenen harici efektin ayarı sonraki mesajda yapılır.
 
 **Geri alma.** "Geri al" yazınca son değişiklik açık projede geri alınır. Sonradan elle düzenleme yaptıysan, düzenlemen kaybolmasın diye geri alınmaz. FL, kanal ya da plugin eklenince kendi Ctrl+Z geçmişini sıfırlar.
 
@@ -46,11 +47,16 @@ Her özellik sohbet mesajıyla kullanılır; ayrı özellik menüleri ya da dü�
 
 **Güncelleme.** Ayarlar > Sürüm. Auralith günde bir kez GitHub'daki sürüm etiketlerini sorar; kapatabilirsin. Kurmadan önce kayıtların, ayarların ve notların yedeklenir; bunlar program klasörünün dışındadır ve güncelleme onlara dokunmaz. Kodda yaptığın değişiklikler yeni sürümle birleştirilir; önceki hâlleri `git for-each-ref refs/auralith/yedek` ile bulunur. Çakışma varsa güncelleme yapılmaz. Yeni sürüm açılmazsa eskisine dönülür. Güncelleme yalnız `git clone` ile kurulmuş kopyada çalışır.
 
-**İş dağılımı.** Prodüktör ve miksaj için model seçmediysen işler girişi yapılmış yapay zekâlara dağıtılır: müzik ve ses kararları önce Antigravity'ye, mix Codex'e, genel düzen işleri Claude'a gider; son 24 saatteki çağrılar dengelenir. Sesi yalnız Antigravity dinler. Ayarlardan bir rol için model seçersen ya da `models.auto_share: false` yazarsan dağıtım yapılmaz.
+**İş dağılımı.** Prodüktör ve miksaj için model seçmediysen işler girişi yapılmış yapay zekâlara dağıtılır: müzik ve ses kararları önce Antigravity'ye, mix Codex'e; ritim, şarkı dizilişi ve genel düzen işleri Claude'a gider. Son 24 saatteki çağrılar dengelenir. Sonucu önce Antigravity dinler; dinleyemezse Codex, o da yoksa Claude bilgisayarındaki ölçümden değerlendirir. Yazılan ritmi ayrıca Claude notalardan denetler. Tek yapay zekân varsa bütün işleri o yapar. Ayarlardan bir rol için model seçersen ya da `models.auto_share: false` yazarsan dağıtım yapılmaz.
 
-**Kendi işini dinleme.** Dinleme izni açıksa Auralith değişiklikten önceki ve sonraki hâli kısa süre çalıp karşılaştırmalı dinletir; uymuyorsa düzeltir, karar zevkine kalmışsa sana sorar. Kanal eklemek ya da dinlemek için çalan şarkıyı haber verip durdurur.
+**Kendi işini dinleme.** Auralith değişiklikten önceki ve sonraki hâli kısa süre çalıp karşılaştırır (dinleme izni kapalıysa yalnız ölçümle); uymuyorsa düzeltir, karar zevkine kalmışsa sana sorar. Kanal eklemek ya da dinlemek için çalan şarkıyı haber verip durdurur.
 
-**Gizlilik.** İsteğin, proje özeti (kanal, mixer, pattern adları; kayıtlı dosyadaki notalar ve Playlist düzeni), kurulu plugin adları, takılı pluginlerin ayarları, kütüphanenden seçilmiş ses dosyası adları, son yerel ölçümler, `00-Identity/Produktor.md` ve ilgili hafıza notları seçtiğin (dağıtım açıksa girişi yapılmış her) model sağlayıcısına gider. Kısa ses kaydı (`privacy.cloud_audio`) varsayılan olarak gönderilmez; yalnız **Ayarlar > Gizlilik ve izinli klasörler** altından izin verirsen ve dinleme yapılırsa seçili dinleyici yapay zekâya gider; seçim için dinletilen kütüphane sesleri (her biri en çok 5 MB) de bu izne bağlıdır. Tam WAV dosyaların ve `.flp` projelerin gönderilmez.
+**Hata analizi.** Bir iş başarısız olursa Auralith nedenini bulmaya çalışır ve çözümünü sohbette yazar. loopMIDI kapalıysa kendisi başlatır. Bilinmeyen bir hataysa izinli yapay zekâya temizlenmiş kaydı çözümletir.
+- Önerilen çözüm işe yararsa sorun çözümüyle, yaramazsa ya da çözüm yoksa analiziyle GitHub kaydı olur. **Çözülemeyen hataları bildir** izni açıksa ve bilgisayarında `gh` girişi varsa kayıt kendiliğinden açılır; değilse sohbette gönderebileceğin hazır bir bağlantı çıkar. Aynı sorun ikinci kez açılmaz.
+- Mesajın, dosya yolları, dosya, proje, kanal ve kişi adları kayda girmez. GitHub kayıtları depo açıksa herkese görünür.
+- FL Studio'nun kapalı olması, girişin süresinin dolması ya da kota gibi gündelik durumlar için kayıt açılmaz.
+
+**Gizlilik.** Kurulumda hangi yapay zekânın verini işleyebileceğini seçersin; seçmediğin hiç çağrılmaz (**Ayarlar > Gizlilik**'ten değişir). İsteğin, proje özeti (kanal, mixer, pattern adları; kayıtlı dosyadaki notalar ve Playlist düzeni), kurulu plugin adları, takılı pluginlerin ayarları, kütüphanenden seçilmiş ses dosyası adları, son yerel ölçümler, `00-Identity/Produktor.md` ve ilgili hafıza notları izin verdiğin yapay zekâlardan işi yapana gider. Kısa ses kaydı (`privacy.cloud_audio`) varsayılan olarak gönderilmez; yalnız **Ayarlar > Gizlilik ve izinli klasörler** altından izin verirsen ve dinleme yapılırsa seçili dinleyici yapay zekâya gider; seçim için dinletilen kütüphane sesleri (her biri en çok 5 MB) de bu izne bağlıdır. Tam WAV dosyaların ve `.flp` projelerin gönderilmez.
 
 ## Eski projelerden öğrenme ve değerlendirme
 

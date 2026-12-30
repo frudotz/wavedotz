@@ -169,6 +169,6 @@ def test_model_verdict_added_to_daily(studio):
 def test_undo_still_finds_the_change_after_a_comment(studio):
     st = studio({"summary": "Tempo", "operations": [{"type": "set_tempo", "bpm": 150}]},
                 {"summary": "Geri", "verdict": "undo", "operations": []})
-    st.decide(st.run("hızlandır"))
-    st.run("feedback: fazla hızlı oldu")
-    assert "geri alındı" in st.run("geri al")["summary"] and st.s.daw.state.tempo_bpm == 140
+    st.decide(st.ask("hızlandır"))
+    st.ask("feedback: fazla hızlı oldu")
+    assert "geri alındı" in st.ask("geri al")["summary"] and st.s.daw.state.tempo_bpm == 140

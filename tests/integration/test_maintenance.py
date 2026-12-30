@@ -26,7 +26,7 @@ def test_critic_requests_one_fix_then_user_decides(studio):
     critic = FakeProvider({"must_fix": ["150 değil 160 istendi"], "notes": []}, id="codex")
     st = studio(TEMPO, FASTER, codex=critic)
     critic_on(st)
-    run = st.run("Tempoyu 160 yap")
+    run = st.ask("Tempoyu 160 yap")
     assert run["status"] == "awaiting_approval" and run["plan"]["diff"][0]["after"] == 160
     assert "160 istendi" in st.model.prompts[1] and len(critic.prompts) == 1 and run["calls_used"] == 3
 
@@ -34,14 +34,14 @@ def test_critic_requests_one_fix_then_user_decides(studio):
 def test_missing_or_malformed_second_opinion_is_visible(studio):
     st = studio(TEMPO, codex=FakeProvider("tamam bence", id="codex"))
     critic_on(st)
-    run = st.run()
+    run = st.ask()
     assert run["status"] == "awaiting_approval"
     assert any("alınamadı" in u for u in run["plan"]["proposal"]["uncertainties"])
 
 
 def test_backup_restores_records_notes_and_keeps_current_data(studio, tmp_path):
     st = studio(TEMPO)
-    st.decide(st.run())
+    st.decide(st.ask())
     note = st.s.vault.root / "02-MusicKnowledge" / "not.md"
     note.write_text("ilk", encoding="utf-8")
     archive = st.s.backup()
@@ -88,7 +88,7 @@ def test_upgrade_keeps_a_copy(tmp_path, monkeypatch):
 
 def test_delete_project_previews_then_removes_everything(studio):
     st = studio(TEMPO)
-    run = st.decide(st.run())
+    run = st.decide(st.ask())
     pid = run["project_id"]
     rev = st.s.store.project(pid)["active_revision_id"]
     f = st.http.post("/v1/feedback", json={"revision_id": rev, "decision": "revise", "comment": "davul az"}).json()
@@ -105,7 +105,7 @@ def test_delete_project_previews_then_removes_everything(studio):
 def test_full_disk_stops_before_writing(studio, monkeypatch):
     monkeypatch.setattr(store_mod, "MIN_FREE", 1 << 62)
     st = studio(TEMPO)
-    run = st.decide(st.run())
+    run = st.decide(st.ask())
     assert run["status"] == "failed" and "500 MB" in run["error"] and st.s.daw.writes == 0
 
 
@@ -138,7 +138,7 @@ def test_update_endpoints_need_consent_and_an_idle_service(studio, monkeypatch):
     assert st.http.get("/v1/update").json()["available"] is False
     assert st.http.post("/v1/update/check", json={}).json()["available"] is True
     assert st.http.post("/v1/update/install", json={"confirm": False}).status_code == 403
-    run = st.run()
+    run = st.ask()
     assert st.http.post("/v1/update/install", json={"confirm": True}).status_code == 409 and not spawned
     st.decide(run, "reject")
     r = st.http.post("/v1/update/install", json={"confirm": True})

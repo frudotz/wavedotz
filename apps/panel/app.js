@@ -1,3 +1,4 @@
+import { consentAsked } from "./consent.js";
 import {
   ApiError,
   PROTOCOL_VERSION,
@@ -911,10 +912,10 @@ function showWelcome(config) {
       applyTheme(config.ui?.theme);
       close();
     },
-    onSave: async (ui) => {
+    onSave: async (ui, privacy) => {
       // Read again: the version tag travels with the object the API returned
       const fresh = await api.getConfig();
-      const saved = await api.saveConfig({ ...fresh, ui: { ...fresh.ui, ...ui } }, configTag(fresh));
+      const saved = await api.saveConfig({ ...fresh, ui: { ...fresh.ui, ...ui }, privacy: { ...fresh.privacy, ...privacy } }, configTag(fresh));
       state.config = saved;
       settingsCtrl.setConfig(saved);
       updateHeader();
@@ -960,7 +961,7 @@ async function bootstrap() {
     if (config) {
       applyTheme(config.ui?.theme);
       settingsCtrl.setConfig(config);
-      if (!config.ui?.producer_name) showWelcome(config);
+      if (!config.ui?.producer_name || !consentAsked(config)) showWelcome(config);
       if (config.execution?.default_mode && MODE_LABELS[config.execution.default_mode]) {
         state.selectedMode = config.execution.default_mode;
       }

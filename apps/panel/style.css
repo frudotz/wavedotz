@@ -2017,3 +2017,30 @@ header .faces {
     transition: none !important;
   }
 }
+
+/* --- Data permissions --- */
+.consent {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.consent p {
+  margin: 0;
+}
+
+.consent-name,
+.consent-hint {
+  display: block;
+}
+
+/* --- Error analysis --- */
+.diagnosis {
+  margin: 8px 0 0;
+  font-size: 13px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

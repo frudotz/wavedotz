@@ -14,6 +14,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import uvicorn
@@ -208,6 +209,23 @@ def bridge(action: str) -> int:
     return 0
 
 
+def allow(home: Path, providers: str | None, audio: bool, reports: bool) -> None:
+    """Kurulumu yapan kişinin verdiği veri izinleri. Yalnız söylenen değişir; söylenmeyeni panel sorar."""
+    from .core import config as cfg
+    from .providers.cli import cli_providers
+    if providers is None and not (audio or reports):
+        return
+    config, known = cfg.load(home), list(cli_providers(home))
+    if providers is not None:
+        given = [p.strip().lower() for p in providers.split(",") if p.strip()]
+        if bad := [p for p in given if p not in known]:
+            raise ValueError(f"Bilinmeyen yapay zekâ: {', '.join(bad)}. Seçenekler: {', '.join(known)}")
+        config.privacy.consents = {p: p in given for p in known}
+    config.privacy.cloud_audio |= audio
+    config.privacy.error_reports |= reports
+    cfg.save(home, config)
+
+
 def setup(home: Path) -> int:
     """Kurulumun geri kalanı: köprü, MIDI, ayar. Yeniden çalıştırmak zararsızdır."""
     from .core import config as cfg
@@ -228,12 +246,20 @@ def setup(home: Path) -> int:
             lines.append(f"YAPILACAK: köprü kurulamadı: {e}")
     else:
         lines.append("YAPILACAK: FL Studio kurulu değil; kurup bu komutu yeniden çalıştır. O zamana kadar deneme modu açılır.")
-    found = [p.status() for p in cli_providers(home).values()]
+    with ThreadPoolExecutor() as pool:  # durum komutları birkaç saniye sürer
+        found = list(pool.map(lambda p: p.status(), cli_providers(home).values()))
     for p in found:
         if p["installed"]:
             lines.append(f"{p['label']}: " + ("giriş yapılmış" if p["signed_in"] else "kurulu, panelden giriş yap"))
     if not any(p["installed"] and p["signed_in"] for p in found):
         lines.append("YAPILACAK: Antigravity, Codex ya da Claude Code'dan birini kur ve giriş yap. Şarkıyı yalnız Antigravity dinleyebilir.")
+    privacy = cfg.load(home).privacy
+    if privacy.consents:
+        lines.append("Veri izni: " + (", ".join(p for p, ok in privacy.consents.items() if ok) or "yok")
+                     + f"; sesleri dinleme {'açık' if privacy.cloud_audio else 'kapalı'}"
+                     + f"; hata bildirme {'açık' if privacy.error_reports else 'kapalı'}")
+    else:
+        lines.append("Veri izni: panel ilk açılışta soracak.")
     print("\n".join(lines))
     left = any(x.startswith("YAPILACAK") for x in lines)
     print("Kurulum eksik: YAPILACAK satırlarını tamamla." if left else "HAZIR: Başlat menüsünden Auralith'i aç.")
@@ -264,12 +290,21 @@ def main() -> int:
     p.add_argument("--restore", type=Path, metavar="YEDEK.zip", help="yedeği geri yükle ve çık")
     p.add_argument("--bridge", choices=("install", "remove", "check"), help="FL Studio köprü betikleri")
     p.add_argument("--setup", action="store_true", help="köprü, MIDI ve ayarları otomatik hazırla")
+    p.add_argument("--allow", metavar="agy,codex,claude", help="--setup ile: verini işlemesine izin verdiğin yapay zekâlar")
+    p.add_argument("--allow-audio", action="store_true", help="--setup ile: kısa kayıtlar dinlenmek üzere Google'a gönderilebilir")
+    p.add_argument("--allow-reports", action="store_true", help="--setup ile: temizlenmiş hata analizi GitHub'a yazılabilir")
     p.add_argument("--version", action="version", version=__version__)
     a = p.parse_args()
     if a.home:
         os.environ["AURALITH_HOME"] = str(a.home.resolve())
     if a.setup:
-        return setup(a.home.resolve() if a.home else data_dir())
+        home = a.home.resolve() if a.home else data_dir()
+        try:
+            allow(home, a.allow, a.allow_audio, a.allow_reports)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 1
+        return setup(home)
     if a.bridge:
         return bridge(a.bridge)
     if a.restore:

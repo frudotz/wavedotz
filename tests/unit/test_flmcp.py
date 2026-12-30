@@ -613,7 +613,7 @@ def test_large_change_split_into_small_steps_needs_approval(fl):
     p = Proposal.model_validate({"summary": "s", "operations": [
         {"type": "set_mixer_volume", "track": 2, "volume_db": -3.0 * i} for i in range(1, 6)]})
     run = gw.store.add_run(project["id"], 1, RunRequest(prompt="x"), Budget())
-    assert gw.plan(run["id"], project, p, Scope(), Mode.COLLABORATIVE).needs_approval
+    assert gw.plan(run["id"], project, p, Scope(), Mode.COPILOT).needs_approval
 
 
 # --- ikinci inceleme (2026-12-30) ---

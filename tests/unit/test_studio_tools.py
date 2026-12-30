@@ -146,12 +146,12 @@ def test_arrangement_changes_the_open_project_after_approval(studio):
     st = studio({"summary": "Dizer", "operations": [CLIPS]}, {"summary": "Geri", "verdict": "undo", "operations": []})
     offline(st)
     st.s.daw.state.dirty = True
-    waiting = st.run("patternleri diz")
+    waiting = st.ask("patternleri diz")
     assert waiting["status"] == "awaiting_approval" and st.s.daw.state.dirty  # onaydan önce kaydedilmez
     assert "yeniden yüklenir" in waiting["plan"]["diff"][0]["after"]
     run = st.decide(waiting)
     assert run["status"] == "done" and run["result_revision_id"] and not st.s.daw.state.dirty
-    assert "file.ready" in st.types(run) and "Son değişiklik geri alındı" in st.run("geri al")["summary"]
+    assert "file.ready" in st.types(run) and "Son değişiklik geri alındı" in st.ask("geri al")["summary"]
 
 
 @pytest.mark.parametrize("extra,why", [
@@ -288,7 +288,7 @@ def test_undo_by_message_returns_to_the_state_before_the_last_change(studio):
     st = studio({"summary": "Hız", "operations": [{"type": "set_tempo", "bpm": 150}]},
                 {"summary": "Geri", "verdict": "undo", "operations": []},
                 {"summary": "Geri", "verdict": "undo", "operations": []})
-    st.decide(st.run("hızlandır"))
+    st.decide(st.ask("hızlandır"))
     assert st.s.daw.state.tempo_bpm == 150
-    assert "geri alındı" in st.run("geri al")["summary"] and st.s.daw.state.tempo_bpm == 140
-    assert "bulamadım" in st.run("geri al")["summary"]
+    assert "geri alındı" in st.ask("geri al")["summary"] and st.s.daw.state.tempo_bpm == 140
+    assert "bulamadım" in st.ask("geri al")["summary"]

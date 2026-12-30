@@ -8,6 +8,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
 
@@ -21,6 +22,7 @@ from .core.errors import AuralithError, Conflict, Forbidden, Invalid, Unavailabl
 from .daw.base import DawAdapter
 from .daw.fake import FakeDaw
 from .daw.gateway import Gateway
+from .diagnose import Doctor
 from .library.catalog import Catalog
 from .library.plugins import ROLES
 from .locking import fl_writer
@@ -88,7 +90,9 @@ class Services:
         self.open_folder: Callable[[str], None] = getattr(os, "startfile", lambda p: None)
         self.engine = Engine(self.store, self.gateway, self.providers, lambda: self.config, self.recall,
                              self.library, self.learn, self.connected, self._command,
-                             lambda run: evaluations.evaluate(self.vault, self.store, run))
+                             lambda run: evaluations.evaluate(self.vault, self.store, run),
+                             Doctor(home, lambda: self.config.privacy.error_reports, self._names), self._repair)
+        self._repaired = 0.0
         self.projects = projects.Projects(home / "projects.json")
         self._open_vault()
         self.last_seen = time.time()
@@ -184,13 +188,41 @@ class Services:
         """Kurulu ve girişi yapılmış sağlayıcılar; durum henüz okunmadıysa boş."""
         return [r["id"] for r in self.provider_status() if r["signed_in"]]
 
+    def _names(self, pid: str) -> list[str]:
+        """Hata analizinden çıkarılacak adlar: proje, kanal, pattern, mixer ve prodüktör adı."""
+        p = self.store.project(pid)
+        s = self.store.snapshot(p["active_revision_id"]) if p["active_revision_id"] else None
+        rows = [x.name for x in (*s.channels, *s.patterns, *s.mixer)] + [s.title] if s else []
+        common = re.compile(r"(?:Pattern|Insert|Channel|Master|Sampler|Kick|Snare|Clap|Hat)\s*\d*", re.I)
+        return [self.config.ui.producer_name, p["title"], Path(p["title"]).stem, *(n for n in rows if not common.fullmatch(n))]
+
+    def _repair(self) -> bool:
+        """FL açık ama loopMIDI portu yoksa kurulu loopMIDI'yi başlatır; dakikada en çok bir kez."""
+        if self.config.daw.adapter != "flmcp" or time.time() - self._repaired < 60:
+            return False
+        try:
+            from fl_studio_mcp import cli
+            port = cli.DEFAULT_MIDI_PORT.casefold()
+
+            def there() -> bool:
+                return port in (n.casefold() for n in cli.midi_output_names())
+            if not cli.fl_is_running() or there() or not cli.loopmidi_exe():
+                return False
+            self._repaired = time.time()
+            log.info("loopMIDI başlatıldı: %s", cli.ensure_loopmidi_port())
+            return there()
+        except (ImportError, OSError, RuntimeError):
+            log.exception("loopMIDI başlatılamadı")
+            return False
+
     def provider_status(self) -> list[dict]:
         """CLI durum komutları yavaştır; 60 saniye saklanır, ilk istek bekletilmez."""
         at, rows = self._status
         if time.time() - at > 60 and self._status_lock.acquire(blocking=False):
             def work():
                 try:
-                    self._status = (time.time(), [p.status() for p in self.providers.values()])
+                    with ThreadPoolExecutor() as pool:
+                        self._status = (time.time(), list(pool.map(lambda p: p.status(), self.providers.values())))
                 finally:
                     self._status_lock.release()
             threading.Thread(target=work, daemon=True).start()
