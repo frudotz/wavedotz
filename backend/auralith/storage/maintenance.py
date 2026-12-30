@@ -1,6 +1,7 @@
 """Yedek, geri yükleme ve proje verisi silme."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -11,8 +12,10 @@ from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 from ..core import config as cfg
-from ..core.contracts import new_id
+from ..core.contracts import FeedbackIn, new_id
 from ..core.errors import Conflict, Invalid
+from ..memory import feedback
+from ..memory.vault import encode
 from .db import MIGRATIONS, Database
 from .store import Store
 
@@ -77,6 +80,11 @@ def restore(home: Path, archive: Path) -> Path:
                 raise Invalid("Yedekte veritabanı yok.")
             z.extractall(new)
         _check(new)
+        config = cfg.load(new)
+        if config.vault_path:
+            # Özel klasördeki güncel notlara dokunma; yedekteki notlar veri klasöründen açılır.
+            config.vault_path = None
+            cfg.save(new, config)
         aside = home / f"geri-yukleme-oncesi-{time.strftime('%Y%m%d-%H%M%S')}"
         aside.mkdir()
         moved: list[str] = []
@@ -112,6 +120,20 @@ def project_usage(store: Store, vault: Path, pid: str) -> dict:
             "feedback": len(fids), "preferences_affected": len(prefs)}
 
 
+def _notes(store: Store, vault: Path, pid: str) -> tuple[list[Path], list[Path]]:
+    """(bizim yazdığımız gibi duran, kullanıcının değiştirdiği) geri bildirim notları."""
+    ours, edited = [], []
+    for r in store.db.all("SELECT f.* FROM feedback f JOIN revisions r ON r.id=f.revision_id WHERE r.project_id=?",
+                          (pid,)):
+        path, meta, body = feedback.note(FeedbackIn(
+            **{k: r[k] for k in ("revision_id", "decision", "comment", "target", "genre")},
+            ratings=json.loads(r["ratings"])), r["id"], r["created_at"])
+        f = vault / path
+        if f.is_file():
+            (ours if f.read_bytes() == encode(meta, body) else edited).append(f)
+    return ours, edited
+
+
 def _feedback_ids(store: Store, pid: str) -> list[str]:
     return [r["id"] for r in store.db.all(
         "SELECT f.id FROM feedback f JOIN revisions r ON r.id=f.revision_id WHERE r.project_id=?", (pid,))]
@@ -120,7 +142,29 @@ def _feedback_ids(store: Store, pid: str) -> list[str]:
 def delete_project(store: Store, vault: Path, pid: str) -> dict:
     """Auralith'in bu projeyle ilgili kayıtlarını siler. Kullanıcının .flp dosyasına ve tercihlere dokunmaz."""
     usage = project_usage(store, vault, pid)
-    fids = _feedback_ids(store, pid)
+    ours, edited = _notes(store, vault, pid)
+    folder = store.home / "artifacts" / pid
+    trash = folder.with_name(f".silinen-{pid}-{new_id('x')[-4:]}")
+    moved: list[tuple[Path, Path]] = []
+    try:
+        _delete(store, pid, [(folder, trash)] * folder.is_dir()
+                + [(f, f.with_name(f".{f.name}.silinen")) for f in ours], moved)
+    except BaseException as e:
+        for a, b in reversed(moved):
+            os.rename(b, a)
+        if isinstance(e, OSError):
+            raise Conflict("Projenin bir dosyası kullanımda; hiçbir şey silinmedi. Çalan kaydı ya da açık notu "
+                           "kapatıp yeniden dene.") from e
+        raise
+    shutil.rmtree(trash, ignore_errors=True)
+    for _, b in moved:
+        if b != trash:
+            b.unlink(missing_ok=True)
+    return {**usage, "notes_kept": len(edited)}
+
+
+def _delete(store: Store, pid: str, files: list[tuple[Path, Path]], moved: list[tuple[Path, Path]]) -> None:
+    """Kayıtlar ve dosyalar birlikte gitsin: biri taşınamazsa hiçbiri silinmez."""
     with store.db.tx() as c:
         if c.execute("SELECT 1 FROM runs WHERE project_id=? AND status IN ('queued','running','awaiting_approval')",
                      (pid,)).fetchone():
@@ -136,9 +180,6 @@ def delete_project(store: Store, vault: Path, pid: str) -> dict:
                     "UPDATE revisions SET parent_id=NULL WHERE project_id=?",
                     "DELETE FROM revisions WHERE project_id=?", "DELETE FROM projects WHERE id=?"):
             c.execute(sql, (pid,))
-    folder = store.home / "artifacts" / pid
-    if folder.is_dir():
-        shutil.rmtree(folder)
-    for fid in fids:
-        (vault / "06-Feedback" / f"{fid}.md").unlink(missing_ok=True)
-    return usage
+        for a, b in files:
+            os.rename(a, b)
+            moved.append((a, b))

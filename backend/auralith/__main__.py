@@ -18,10 +18,11 @@ from pathlib import Path
 
 import uvicorn
 
-from . import __version__
+from . import __version__, update
 from .core.config import data_dir
 from .core.config import load as cfg_load
 from .daw.base import DawError
+from .locking import lock
 
 PORT = 47822
 IDLE_EXIT = 2 * 3600
@@ -51,23 +52,6 @@ def bind(port: int) -> socket.socket:
     return s
 
 
-def lock(home: Path):
-    """Aynı veri klasöründe ikinci servis (ikinci DAW yazarı) açılmasın."""
-    f = open(home / "service.lock", "a+b")
-    try:
-        if os.name == "nt":
-            import msvcrt
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return None
-    return f
-
-
 def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
     held = lock(home)
     if held is None:
@@ -88,10 +72,10 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
     logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(message)s")
     try:
         services, token = Services(home), secrets.token_urlsafe(32)
-    except (sqlite3.DatabaseError, ValueError) as e:
+    except (sqlite3.DatabaseError, ValueError, RuntimeError) as e:
         logging.exception("açılış")
         held.close()
-        print(f"Kayıtlar ya da ayarlar okunamadı: {e}\nSon yedeği yüklemek için: auralith --restore <yedek.zip>\n"
+        print(f"Auralith açılamadı: {e}\nKayıtlar bozulduysa son yedeği yükle: auralith --restore <yedek.zip>\n"
               f"Yedekler: {home / 'backups'}", file=sys.stderr)
         return 1
     app = create_app(services, token)
@@ -110,10 +94,14 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
             webbrowser.open(url(link))
         while not server.should_exit:
             time.sleep(1)
+            if services.stopping.is_set():
+                server.should_exit = True
             if idle_exit and not services.store.active_run() and time.time() - services.last_seen > IDLE_EXIT:
                 server.should_exit = True
         app.state.closing.set()  # açık olay akışları kapansın
     threading.Thread(target=watch, daemon=True).start()
+    services.restart_args = ["--port", str(port), *([] if idle_exit else ["--keep-alive"])]
+    services.watch_updates()
     print(f"Auralith {__version__} çalışıyor: {url(link)}", flush=True)
     try:
         server.run(sockets=[sock])
@@ -124,6 +112,34 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool) -> int:
     return 0
 
 
+def auto_update(home: Path, restart: list[str]) -> bool:
+    """Kullanıcı açtıysa, son denetimde bulunan sürümü açılıştan önce kurar. Başarısız sürüm yinelenmez."""
+    state = update.read_state(home)
+    tag = update.available(state)
+    if not tag or (state.get("result") or {}).get("tag") == tag or update.unsupported():
+        return False
+    try:
+        if not cfg_load(home).updates.auto_install:
+            return False
+    except ValueError:
+        return False
+    held = lock(home)
+    if held is None:  # zaten açık
+        return False
+    held.close()
+    if (home / "auralith.db").is_file():
+        from .storage import maintenance
+        from .storage.db import Database
+        from .core.config import vault_dir
+        db = Database(home / "auralith.db")
+        try:
+            maintenance.backup(db, home, vault_dir(home, cfg_load(home)))
+        finally:
+            db.close()
+    update.spawn(home, tag, restart)
+    return True
+
+
 def restore(home: Path, archive: Path) -> int:
     from .core.errors import AuralithError
     from .storage import maintenance
@@ -132,7 +148,8 @@ def restore(home: Path, archive: Path) -> int:
         print("Önce çalışan Auralith'i kapat.", file=sys.stderr)
         return 1
     try:
-        print(f"Yedek geri yüklendi. Önceki veriler burada: {maintenance.restore(home, archive)}")
+        print(f"Yedek geri yüklendi. Önceki veriler burada: {maintenance.restore(home, archive)}\n"
+              f"Notların klasörü: {home / maintenance.VAULT}")
         return 0
     except (AuralithError, OSError) as e:
         print(f"Geri yüklenemedi: {e}", file=sys.stderr)
@@ -180,11 +197,16 @@ def main() -> int:
     p.add_argument("--version", action="version", version=__version__)
     a = p.parse_args()
     if a.home:
-        os.environ["AURALITH_HOME"] = str(a.home)
+        os.environ["AURALITH_HOME"] = str(a.home.resolve())
     if a.bridge:
         return bridge(a.bridge)
     if a.restore:
         return restore(data_dir(), a.restore)
+    home = data_dir()
+    if auto_update(home, ["--port", str(a.port), *(["--no-open"] if a.no_open else []),
+                          *(["--keep-alive"] if a.keep_alive else [])]):
+        print("Yeni sürüm kuruluyor; Auralith birazdan kendiliğinden açılacak.")
+        return 0
     return serve(data_dir(), a.port, not a.no_open, not a.keep_alive)
 
 

@@ -1,14 +1,18 @@
 """Gerçek FL Studio testi. Yalnız adı 'auralith-test' ile başlayan, kaydedilmiş bir deneme projesinde yazar.
 
+AURALITH_TEST_FLP: proje dosyası. AURALITH_TEST_SAVE=1: deneme projesini test kaydeder.
 Çalıştırma: AURALITH_REAL_FL=1 uv run pytest tests/e2e -m real_fl -s
 """
 import os
+import time
+from pathlib import Path
 
 import pytest
 
 from auralith.core.contracts import Budget, Mode, Proposal, RunRequest, Scope
 from auralith.daw import ops
 from auralith.daw.gateway import Gateway
+from auralith.locking import fl_writer
 from auralith.storage.db import Database
 from auralith.storage.store import Store
 
@@ -16,17 +20,36 @@ pytestmark = [pytest.mark.real_fl,
               pytest.mark.skipif(os.environ.get("AURALITH_REAL_FL") != "1", reason="gerçek FL Studio istenmedi")]
 
 
+def save(daw):
+    """Yalnız AURALITH_TEST_SAVE=1 ile deneme projesini kaydeder. Üründe böyle bir yol yoktur."""
+    snap = daw.snapshot()
+    if not snap.dirty:
+        return
+    if os.environ.get("AURALITH_TEST_SAVE") != "1" or not Path(snap.path or "").name.startswith("auralith-test"):
+        pytest.fail("Deneme projesini Ctrl+S ile kaydet")
+    daw._call("project.save")
+    end = time.monotonic() + 10
+    while daw.snapshot().dirty:
+        if time.monotonic() > end:
+            pytest.fail("Deneme projesi kaydedilemedi")
+        time.sleep(0.3)
+
+
 @pytest.fixture
 def gw(tmp_path):
     from auralith.daw.flmcp import FlMcpDaw
-    daw = FlMcpDaw()
+    held = fl_writer()
+    if held is None:
+        pytest.fail("Önce çalışan Auralith'i kapat")
+    flp = os.environ.get("AURALITH_TEST_FLP")  # FL yeni kaydedilen projeyi listesine kapanınca yazar
+    daw = FlMcpDaw(Path(flp) if flp else None)
+    daw.held = held
     if not daw.connected():
         pytest.fail("FL Studio köprüsüne bağlanılamadı")
     snap = daw.snapshot()
     if not snap.path or not snap.title.casefold().startswith("auralith-test"):
         pytest.fail(f"Açık proje deneme projesi değil: {snap.title!r}")
-    if snap.dirty:
-        pytest.fail("Deneme projesini Ctrl+S ile kaydet")
+    save(daw)
     store = Store(Database(tmp_path / "a.db"), tmp_path)
     yield Gateway(store, daw)
     store.db.close()
@@ -55,9 +78,8 @@ def test_write_readback_and_field_restore(gw):
         {"type": "route_channel", "channel": ch.index, "mixer_track": 3},
         {"type": "write_notes", "pattern": pat.index, "channel": ch.index, "notes": notes}])
     base = gw.store.revision_no(gw.last_project, 1)
-    try:
-        assert out.status == "applied", out
-        assert open(before.path, "rb").read() == source, "kaynak .flp değişti"
-    finally:
-        gw.daw.restore(gw.store.artifact_path(base["flp_artifact_id"]))
+    # Sonuç belirsizse temizlik yapılmaz: canlı proje kullanıcının düzenlemesini içerebilir.
+    assert out.status == "applied", f"{out}. Deneme projesini kaydetmeden kapat."
+    gw.daw.restore(gw.store.artifact_path(base["flp_artifact_id"]), gw.store.snapshot(out.revision["id"]))
+    assert open(before.path, "rb").read() == source, "kaynak .flp değişti"
     assert not ops.mismatches(before, gw.daw.snapshot())

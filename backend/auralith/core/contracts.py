@@ -249,6 +249,8 @@ class Plan(Strict):
     risk: Risk
     proposal: Proposal
     diff: list[dict[str, Any]] = Field(default_factory=list)
+    # Snapshot'ın göstermediği notalar ezilecekse: planın dayandığı kaydedilmiş dosyanın izi
+    saved_state: str | None = None
     needs_approval: bool = True
 
 

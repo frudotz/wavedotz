@@ -13,3 +13,5 @@ Durum: kabul, 2026-12-30. Gerçek FL Studio ile doğrulanmadı.
 - Betikler kendi kurucumuzla, yedek alınarak kopyalanır.
 
 **Sınırlar.** FL API'si playlist'e klip koymayı, FL açıkken render almayı ve proje açmayı desteklemez. Kontrol noktası, kaydedilmiş `.flp` dosyasının kopyasıdır. Eski bir revizyona dönmek için yeni bir kopya hazırlanır ve FL'de elle açılır. Bu yüzden otonom mod gerçek FL'de kapalıdır.
+
+**Kod incelemesi sonrası (2026-12-30).** Her yazmadan önce taze kopya alınır ve canlı projeyle karşılaştırılır. Nota değiştiren plan, hazırlanırken okunan notaların özetine bağlıdır; notalar onay beklerken değişirse plan uygulanmaz. Geri alma, araya giren kullanıcı değişikliğini görürse durur. Gerçek köprüyü aynı anda tek Auralith kullanır.

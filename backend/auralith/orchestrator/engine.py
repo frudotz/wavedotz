@@ -31,8 +31,10 @@ class Engine:
                  config: Callable[[], Config], memory: Callable[[str], list[MemoryHit]] = lambda q: []):
         self.store, self.gateway, self.providers = store, gateway, providers
         self.config, self.memory = config, memory
-        self.cancels: dict[str, threading.Event] = {}
+        self.cancels: dict[str, threading.Event] = {}  # çalışma bitene kadar aynı nesne
+        self.lock = threading.RLock()  # durum geçişi ile iptal kararı birlikte
         self.retry_wait = 2.0
+        self.blocked = ""  # doluysa yeni çalışma başlamaz
 
     # --- dışarıdan çağrılanlar -------------------------------------------
     def start(self, req: RunRequest) -> dict:
@@ -44,7 +46,12 @@ class Engine:
         project, manual = self.gateway.sync()
         if req.project_id and req.project_id != project["id"]:
             raise Conflict("FL Studio'da başka bir proje açık.")
-        run = self.store.add_run(project["id"], project["active_revision"], req, req.budget or cfg.execution.budget)
+        with self.lock:  # güncelleme ve iptal, kaydı yarım görmesin
+            if self.blocked:
+                raise Conflict(self.blocked)
+            run = self.store.add_run(project["id"], project["active_revision"], req,
+                                     req.budget or cfg.execution.budget)
+            self.cancels[run["id"]] = threading.Event()
         self.store.emit(run["id"], "run.started", revision=project["active_revision"], mode=req.mode)
         if manual:
             self.store.emit(run["id"], "manual_change.detected", revision=project["active_revision"],
@@ -60,25 +67,28 @@ class Engine:
         if revision != plan.base_revision:
             raise StaleRevision("Onay farklı bir proje sürümü için verilmiş.")
         approved = decision == "approve"
-        with self.store.db.tx():
+        with self.lock, self.store.db.tx():
             if not self.store.move_run(run_id, {S.AWAITING_APPROVAL}, S.RUNNING if approved else S.CANCELLED):
                 raise Conflict("Bu plan artık onay beklemiyor.")
             self.store.emit(run_id, "approval.resolved", decision=decision)
             if not approved:
                 self.store.emit(run_id, "run.cancelled", message="Plan reddedildi; projede değişiklik yapılmadı.")
+                self._forget(run_id)
+            else:
+                self.cancels.setdefault(run_id, threading.Event())
         if approved:
             self._spawn(run_id, lambda r: self._apply(r, plan, approved=True))
         return self.store.run(run_id)
 
     def cancel(self, run_id: str) -> dict:
         self.store.run(run_id)
-        with self.store.db.tx():
+        with self.lock, self.store.db.tx():
             waiting = self.store.move_run(run_id, {S.AWAITING_APPROVAL}, S.CANCELLED)
             if waiting:
                 self.store.emit(run_id, "run.cancelled", message="Durduruldu; projede değişiklik yapılmadı.")
-        running = self.cancels.get(run_id)
-        if running and not waiting:
-            running.set()
+                self._forget(run_id)
+            elif run_id in self.cancels:
+                self.cancels[run_id].set()
         return self.store.run(run_id)
 
     def close(self) -> None:
@@ -87,7 +97,7 @@ class Engine:
 
     # --- iş parçacığı ------------------------------------------------------
     def _spawn(self, run_id: str, work: Callable[[dict], None]) -> None:
-        event = self.cancels[run_id] = threading.Event()
+        self.cancels.setdefault(run_id, threading.Event())
 
         def body():
             try:
@@ -103,9 +113,13 @@ class Engine:
                 log.exception("run %s", run_id)
                 self._finish(run_id, S.FAILED, "Beklenmeyen hata. Ayrıntı günlükte.")
             finally:
-                if self.cancels.get(run_id) is event:  # onay hızlı geldiyse yenisi kaydedilmiştir
-                    del self.cancels[run_id]
+                with self.lock:
+                    if self.store.run(run_id)["status"] not in ACTIVE:
+                        self._forget(run_id)
         threading.Thread(target=body, name=run_id, daemon=True).start()
+
+    def _forget(self, run_id: str) -> None:
+        self.cancels.pop(run_id, None)
 
     def _finish(self, run_id: str, status: RunStatus, message: str) -> None:
         failed = status == S.FAILED
@@ -161,17 +175,21 @@ class Engine:
         return [{"istek": r["prompt"][:500], "öneri": r["plan"]["proposal"]["summary"][:400] if r["plan"] else "",
                  "sonuç": (r["summary"] or r["error"])[:400]} for r in reversed(rows)]
 
-    def _think(self, run: dict, feedback: str = "", metrics: dict | None = None) -> None:
+    def _think(self, run: dict, feedback: str = "", metrics: dict | None = None,
+               deadline: float | None = None) -> None:
         rid, budget = run["id"], run["budget"]
         if not self.store.move_run(rid, {S.QUEUED, S.RUNNING}, S.RUNNING):
             return
-        deadline = time.monotonic() + budget["max_seconds"]
+        if self.cancels[rid].is_set():
+            raise ProviderCancelled("Durduruldu.")
+        unresolved = feedback  # yalnız sorunlu render sonrası dolu gelir
+        deadline = deadline or time.monotonic() + budget["max_seconds"]
         req = RunRequest(prompt=run["prompt"], mode=run["mode"], scope=Scope(**run["scope"]))
         role, reason = routing.route(req.prompt)
         hits = self.memory(req.prompt)
         if metrics is None:
             metrics = self._last_metrics(run["project_id"])
-        reviewed = False
+        reviewed, asked, refused = False, [], None
         for left in range(budget["max_revisions"], -1, -1):
             project = self.store.project(run["project_id"])
             snap = self.store.snapshot(project["active_revision_id"])
@@ -188,15 +206,21 @@ class Engine:
                 fixes, notes = self._criticize(run, req, snap, plan, metrics, deadline)
                 if fixes and left:
                     feedback = "Bağımsız eleştirmen şunları istedi: " + "; ".join(fixes)
+                    asked, refused = fixes, plan.proposal.operations
                     continue
-                more = [f"İkinci görüş: {x}" for x in fixes + notes]
-                plan.proposal.uncertainties = (plan.proposal.uncertainties + more)[:50]
+                self._note(plan, [f"İkinci görüş: {x}" for x in fixes + notes])
             break
         else:
             raise BudgetExceeded(f"Model geçerli bir plan üretemedi: {feedback}")
+        if asked:
+            same = plan.proposal.operations == refused
+            self._note(plan, [("İkinci görüşün istediği düzeltme yapılmadı: " if same else
+                               "İkinci görüş üzerine plan değişti, düzeltmeyi kontrol et: ") + x for x in asked])
         if self.cancels[rid].is_set():
             raise ProviderCancelled("Durduruldu.")
         if not plan.proposal.operations:
+            if unresolved:
+                return self._finish(rid, S.AWAITING_HUMAN, f"{plan.proposal.summary}\n\nDüzelmeyen sorun. {unresolved}")
             return self._finish(rid, S.DONE, plan.proposal.summary)
         wait = plan.needs_approval and req.mode != Mode.READ_ONLY
         self.store.emit(rid, "plan.ready", revision=plan.base_revision, plan_id=plan.id, risk=plan.risk,
@@ -204,13 +228,19 @@ class Engine:
         if req.mode == Mode.READ_ONLY:
             self.store.move_run(rid, {S.RUNNING}, S.RUNNING, plan=plan)
             return self._finish(rid, S.DONE, "Salt okunur mod: öneri uygulanmadı.")
-        with self.store.db.tx():
+        with self.lock, self.store.db.tx():
+            if self.cancels[rid].is_set():
+                raise ProviderCancelled("Durduruldu.")
             self.store.move_run(rid, {S.RUNNING}, S.AWAITING_APPROVAL if wait else S.RUNNING, plan=plan,
-                                base_revision=plan.base_revision)
+                                base_revision=plan.base_revision, seconds_left=deadline - time.monotonic())
             if wait:
                 self.store.emit(rid, "approval.requested", plan_id=plan.id, risk=plan.risk)
         if not wait:
             self._apply(self.store.run(rid), plan, approved=False)
+
+    @staticmethod
+    def _note(plan: Plan, lines: list[str]) -> None:
+        plan.proposal.uncertainties = (lines + plan.proposal.uncertainties)[:50]
 
     def _criticize(self, run, req, snap, plan, metrics, deadline) -> tuple[list[str], list[str]]:
         """İkinci görüş yardımcıdır: alınamazsa plan yine kullanıcıya gider, eksik açıkça yazılır."""
@@ -226,15 +256,24 @@ class Engine:
     # --- uygulama ----------------------------------------------------------
     def _apply(self, run: dict, plan: Plan, approved: bool) -> None:
         rid, mode, cancel = run["id"], Mode(run["mode"]), self.cancels[run["id"]]
+        deadline = time.monotonic() + (
+            run["budget"]["max_seconds"] if run["seconds_left"] is None else run["seconds_left"])
+
+        def late() -> bool:
+            return time.monotonic() >= deadline
         out = self.gateway.execute(plan, run["project_id"], Scope(**run["scope"]), mode, approved=approved,
-                                   cancelled=cancel.is_set, emit=lambda t, **k: self.store.emit(rid, t, **k))
+                                   cancelled=lambda: cancel.is_set() or late(), emit=lambda t, **k: self.store.emit(rid, t, **k))
+        if out.status == "cancelled" and not cancel.is_set():
+            raise BudgetExceeded(f"Süre sınırı doldu. {out.message}")
         if out.status != "applied":
             status = {"cancelled": S.CANCELLED, "restored": S.FAILED}.get(out.status, S.AWAITING_HUMAN)
             return self._finish(rid, status, out.message)
         summary = out.message
         if mode != Mode.AUTONOMOUS:
             return self._finish(rid, S.DONE, summary)
-        artifact = self.render(out.revision["id"], run_id=rid)
+        if late():
+            raise BudgetExceeded(f"Süre sınırı doldu; render alınmadı. {out.message}")
+        artifact = self.render(out.revision["id"], run_id=rid, timeout=min(300, deadline - time.monotonic()))
         errors = [p["message"] for p in artifact["analysis"]["metrics"].get("problems", [])
                   if p["severity"] == "error"]
         rounds = sum(e.type == "plan.ready" for e in self.store.events(rid))
@@ -242,7 +281,7 @@ class Engine:
             return self._finish(rid, S.CANCELLED, f"Durduruldu. {out.message}")
         if errors and rounds <= run["budget"]["max_revisions"]:
             return self._think(self.store.run(rid), "Render ölçümü: " + "; ".join(errors),
-                               artifact["analysis"]["metrics"])
+                               artifact["analysis"]["metrics"], deadline)
         if errors:
             return self._finish(rid, S.AWAITING_HUMAN, f"{summary}\n\nÖlçümde kalan sorun: {'; '.join(errors)}")
         self._finish(rid, S.DONE, summary + "\n\nRender ölçüldü; teknik hata yok. Son dinleme ve onay sende.")
@@ -256,8 +295,8 @@ class Engine:
                 return a["analysis"]["metrics"]
         return None
 
-    def render(self, revision_id: str, run_id: str | None = None) -> dict:
-        project, path = self.gateway.render(revision_id)
+    def render(self, revision_id: str, run_id: str | None = None, timeout: float = 300) -> dict:
+        project, path = self.gateway.render(revision_id, timeout)
         return self.register(project["id"], revision_id, path, run_id)
 
     def attach(self, revision_id: str, source: Path) -> dict:
@@ -273,7 +312,8 @@ class Engine:
 
     def register(self, project_id: str, revision_id: str, path: Path, run_id: str | None = None) -> dict:
         qa = render_qa.check_render(path)
-        if not qa["ok"]:
+        # Sessiz ama sağlam dosya bir ölçüm sonucudur: otonom düzeltme turu onu görmeli.
+        if any(not c["ok"] and c["name"] != "signal" for c in qa["checks"]):
             path.rename(path.with_suffix(".partial"))
             raise Invalid("Render tamamlanmış sayılmadı: "
                           + "; ".join(c["detail"] for c in qa["checks"] if not c["ok"]))

@@ -77,7 +77,12 @@ class Store:
 
     def _rev(self, r) -> dict:
         return {**{k: r[k] for k in ("id", "project_id", "number", "parent_id", "reason", "created_at",
-                                     "snapshot_hash", "flp_artifact_id")}, "restorable": bool(r["flp_artifact_id"])}
+                                     "snapshot_hash", "flp_artifact_id")}, "restorable": self._present(r["flp_artifact_id"])}
+
+    def _present(self, aid: str | None) -> bool:
+        """Kopya diskte mi (yedekten dönüşte dosyalar olmayabilir)."""
+        r = self.db.one("SELECT relative_path FROM artifacts WHERE id=?", (aid,)) if aid else None
+        return bool(r) and (self.home / r["relative_path"]).is_file()
 
     def revision(self, rid: str) -> dict:
         r = self.db.one("SELECT * FROM revisions WHERE id=?", (rid,))
@@ -103,8 +108,7 @@ class Store:
 
     def set_checkpoint(self, rid: str, artifact_id: str) -> None:
         with self.db.tx() as c:
-            c.execute("UPDATE revisions SET flp_artifact_id=? WHERE id=? AND flp_artifact_id IS NULL",
-                      (artifact_id, rid))
+            c.execute("UPDATE revisions SET flp_artifact_id=? WHERE id=?", (artifact_id, rid))
 
     # --- dosyalar -------------------------------------------------------
     def artifact_folder(self, pid: str) -> Path:
@@ -169,6 +173,9 @@ class Store:
         d = dict(r)
         for k in ("scope", "budget", "plan"):
             d[k] = json.loads(d[k]) if d[k] else None
+        made = self.db.one("SELECT v.id FROM events e JOIN revisions v ON v.project_id=? AND v.number=e.revision "
+                           "WHERE e.run_id=? AND e.type='verify.completed' ORDER BY e.seq DESC", (d["project_id"], rid))
+        d["result_revision_id"] = made["id"] if made else None
         return d
 
     def runs(self, pid: str | None) -> list[dict]:
@@ -182,11 +189,12 @@ class Store:
         return self.run(r["id"]) if r else None
 
     def move_run(self, rid: str, expected: set[RunStatus], status: RunStatus, *, plan: Plan | None = None,
-                 base_revision: int | None = None, summary: str | None = None, error: str | None = None) -> bool:
+                 base_revision: int | None = None, summary: str | None = None, error: str | None = None,
+                 seconds_left: float | None = None) -> bool:
         """Durumu yalnız beklenen durumdaysa değiştirir; iki onay tıklaması yarışamaz."""
         sets, args = ["status=?"], [status]
         for col, v in (("plan", plan and plan.model_dump_json()), ("base_revision", base_revision),
-                       ("summary", summary), ("error", error)):
+                       ("summary", summary), ("error", error), ("seconds_left", seconds_left)):
             if v is not None:
                 sets.append(f"{col}=?")
                 args.append(v)

@@ -49,19 +49,25 @@ class Daw(Strict):
     project_file: Path | None = None
 
 
+class Updates(Strict):
+    check: bool = True  # günde en çok bir kez GitHub'daki sürüm etiketlerini sorar
+    auto_install: bool = False
+
+
 class Config(Strict):
     models: Models = Field(default_factory=Models)
     execution: Execution = Field(default_factory=Execution)
     privacy: Privacy = Field(default_factory=Privacy)
     memory: Memory = Field(default_factory=Memory)
     daw: Daw = Field(default_factory=Daw)
+    updates: Updates = Field(default_factory=Updates)
     vault_path: Path | None = None
 
 
 def data_dir() -> Path:
     base = os.environ.get("AURALITH_HOME")
     if base:
-        d = Path(base)
+        d = Path(base).resolve()
     else:
         d = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "Auralith"
     d.mkdir(parents=True, exist_ok=True)
