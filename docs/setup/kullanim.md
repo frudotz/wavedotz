@@ -1,7 +1,9 @@
 # Kullanım
 
-1. FL Studio'da projeni kaydet (Ctrl+S). Gerçek köprüde kaydedilmemiş projeye yazılmaz.
-2. Panelde isteğini yaz: "Kick'i 2 dB kıs", "Pattern 2'ye 8 barlık bas yaz".
+Her özellik sohbet mesajıyla kullanılır; ayrı özellik menüleri ya da düğmeleri yoktur.
+
+1. FL Studio'da projenin kayıtlı bir `.flp` dosyası olmalı (yeni projeyi bir kez `Ctrl+S` ile kaydet). Canlı değişiklikler kaydedilmemiş düzenleme varken de uygulanabilir; ses ekleme ve Playlist dizme için proje kayıtlı olmalıdır.
+2. Sohbete isteğini yaz: "Kick'i 2 dB kıs", "Pattern 2'ye 8 barlık bas yaz", "Mix nasıl duyuluyor, dinle", "Bu ritme kick ve snare ekleyip 16 ölçü diz".
 3. Planı incele. Küçük değişiklikler hemen uygulanır, orta ve üstü riskliler onay bekler.
 4. **Durdur** yeni işlemi engeller. Uygulanmış işlemler durur, revizyonlardan geri dönebilirsin.
 
@@ -9,20 +11,32 @@
 |---|---|
 | Salt okunur | Yalnız önerir |
 | Yardımcı, Birlikte | Düşük riski uygular, ötesini sorar |
-| Otonom | Uygular, render alır, ölçer. Yalnız render ve geri dönüş destekleniyorsa açılır |
+| Otonom | Uygular, render alır, ölçer. Yalnız render ve geri dönüş destekleniyorsa açılır (gerçek FL köprüsünde kapalıdır) |
 
-**Pencere.** Auralith açılınca ekranın sağ üstünde kristal ikon ve altında sohbet paneli çıkar. İkona tıklamak paneli açar veya kapatır, sürüklemek yerini değiştirir. FL Studio'ya tıkladığında panel üstte kalır; başka bir programa geçtiğinde ikon gizlenir ve panel arkaya iner. Sağ tık menüsünden ikonu kapatabilirsin, Auralith'i yeniden açınca geri gelir. Panel, Edge ya da Chrome'u ayrı ve boş bir profille kullanır; kişisel tarayıcı oturumuna dokunmaz. Tarayıcı sekmesinde açmak için: `auralith.exe --browser`.
+**Pencere ve sohbet balonu.** Kurulumda Windows Başlangıç klasörüne eklenen hafif bekçi (`auralith.watcher`) yalnız FL Studio penceresinin açılıp açılmadığına bakar, FL'ye dokunmaz. FL Studio açılınca ekranın sağ üstünde kristal sohbet balonu kendiliğinden gelir. İkona tıklamak sohbet panelini açar veya kapatır, sürüklemek yerini değiştirir ve konumu saklanır. FL Studio'ya tıkladığında ikon ve panel üstte kalır; başka bir programa geçtiğinde ikon gizlenir, panel arkaya iner. FL Studio kapanınca (panel açık değilse) kendiliğinden gelen ikon da kapanır.
+- O oturumda kapatmak için ikona sağ tıklayıp **İkonu kapat** seç (aynı FL oturumunda geri gelmez; Başlat menüsünden Auralith'i açınca gelir).
+- FL açılınca kendiliğinden gelmesini kalıcı kapatmak için **Ayarlar > Görünüm** altından **"FL Studio açılınca sohbet balonunu göster"** seçeneğini kapat ve kaydet.
+- Panel, Edge ya da Chrome'u ayrı ve boş bir profille kullanır; kişisel tarayıcı oturumuna dokunmaz. Tarayıcı sekmesinde açmak için: `auralith.exe --browser`.
 
-**Ses.** Gerçek FL'de WAV'ı kendin dışa aktar ve revizyona ekle. Dosyanın klasörünü önce Ayarlar'da izinli klasörlere yaz. Ölçüm, seviye eşitlenmiş A/B ve mastering buradan çalışır. Ölçüm kulağın yerini tutmaz, son dinleme sende.
+**Prodüktör adı, kimlik notu ve temalar.** İlk açılışta panel prodüktör adını ve temanı sorar; sonra **Ayarlar > Görünüm** altından değiştirebilirsin. Adın panel başlığında görünür ve kasadaki `00-Identity/Produktor.md` notuna yazılır. Bu notu Obsidian'da istediğin gibi doldurabilirsin (türler, referanslar, çalışma alışkanlıkların); Auralith her istekte okur (`ai_access: false` ile gizlenebilir). 6 tema vardır: Mor (varsayılan), Mavi, Kırmızı, Yeşil, Sarı ve Koyu kontrast.
 
-**Ses kütüphanesi.** Ayarlar > Ses kütüphanesi'nden drum kit ve sample pack'lerinin ana klasörünü seç. Seçmezsen kurulu FL Studio'nun `Data` klasörü kullanılır. Sesler dosya ve klasör adından türlerine ayrılır, dosyaların değişmez. Beat isteyip projende uygun kanal yoksa Auralith bu klasörden bir kit önerir. **Kit klasörünü aç** seçilen sesleri kopyalar; hepsini Channel Rack'e sürükle, sonra beat'i yazdır. FL Studio komutla kanala ses yüklemeye izin vermiyor.
+**Dinleme ve ses ölçümü.** Sohbette şarkıyı dinlemesini isteyebilirsin; sesle ilgili sorularda model de kısa kayıt (5–30 sn, çalışma başına en çok bir kez) isteyebilir. Auralith Windows üzerinden yalnız FL Studio'nun sesini kaydeder, seviyeyi eşitleyip bilgisayarında ölçer.
+- `privacy.cloud_audio` varsayılan olarak **kapalıdır**: kapalıyken kayıt gönderilmez, yalnız bilgisayarında ölçülür.
+- **Ayarlar > Gizlilik ve izinli klasörler** altından izin verirsen kısa kayıt (en çok 30 sn) seçili dinleyici yapay zekâya gider (yalnız Antigravity ses dinleyebilir). Dinleme yorumu genel izlenim içindir; nota ve ton bilgisinde yanılabilir.
+- Tam şarkı ölçümü, seviye eşitlenmiş A/B ve mastering için FL Studio'dan WAV dışa aktar ve revizyona ekle (klasörü önce Ayarlar'da izinli klasörlere yaz; kısa dinleme kaydından master alınmaz). Ölçüm kulağın yerini tutmaz, son dinleme sende.
+
+**Ses kütüphanesi, ses kanalı ekleme ve Playlist dizme.** **Ayarlar > Ses kütüphanesi**'nden drum kit ve sample pack'lerinin ana klasörünü seç; seçmezsen kurulu FL Studio'nun `Data` klasörü kullanılır. Dosyaların değişmez.
+- Sohbetten ses kanalı ekleme ya da Playlist dizme istediğin zaman Auralith bunu kayıtlı projeden yeni bir `.flp` kopyasında (`<proje> (Auralith 1).flp` gibi) yapar; kaynak `.flp` ve açık proje değişmez. Yeni kopyayı FL Studio'da **File > Open** ile açarsın. Projede kaydedilmemiş değişiklik varsa önce "beğendim" yaz ya da `Ctrl+S` ile kaydet. Bir planda en çok 16 ses kanalı eklenebilir; aynı planda yalnız pattern, nota ve mixer işlemleri yer alabilir.
+- Model yalnız ses listesi önerdiyse **Kit klasörünü aç** seçilen sesleri tek klasöre kopyalar; Channel Rack'e sürükleyebilirsin. Enstrüman (synth/VST) yüklenmez, enstrümanı sen eklersin.
 
 **Pluginler.** Kurulu pluginler FL'nin Plugin Manager kayıtlarından okunur ve işlevlerine ayrılır (EQ, kompresör, reverb…). Harici efektin varsa stock yerine o önerilir. Yanlış ya da "Bilinmiyor" görünen işlevi Ayarlar'dan düzelt. Yeni plugin kurunca önce FL'de Plugin Manager ile tara. Efekt eklemek her zaman onay ister ve bir planda en çok 3 efekt eklenir, çünkü komutla kaldırılamaz. Eklenen efektin ayarlarını sen yaparsın.
 
-**Hafıza.** Yorumların önce aday tercih olur, sen onaylayınca kurala dönüşür. Notlar `%LOCALAPPDATA%\Auralith\ProducerVault` içindedir ve Obsidian'da açılır. Bir notu modelden gizlemek için başlığına `ai_access: false` yaz.
+**Beğen/beğenme yorumları ve hafıza.** Sohbette bir önceki değişikliği açıkça beğendiğini söylersen (ör. "beğendim") Auralith diskteki eski `.flp` dosyasını yedekleyip açık projeyi kaydeder; beğenmediğini söylersen kaydetmez ve düzeltme önerir. Sohbetteki beğeni ve itiraz yorumların ile değerlendirme formundaki geri bildirimlerin Obsidian kasasına aday/doğrulanmış tercih olarak yazılır ve sonraki önerilerde zevkin olarak kullanılır; kalıcı kural olması için **Hafıza** panelinden onaylaman gerekir.
+- Notlar `%LOCALAPPDATA%\Auralith\ProducerVault` içindedir (Ayarlar'dan değiştirilebilir) ve Obsidian'da açılır. Bir notu modelden gizlemek için başlığına `ai_access: false` yaz.
+- İlk açılışta `04-Playbooks/` klasörüne başlangıç prodüksiyon notları yazılır (`aranjman.md`, `boom-bap.md`, `drill.md`, `kick-ve-808.md`, `mix-temelleri.md`, `ses-secimi.md`, `trap.md`). Değiştirdiğin notlara dokunulmaz, sildiğin notlar geri getirilmez.
 
 **Yedek.** Ayarlar > Yedek al; kayıtları, ayarları ve notları kapsar. Render ve `.flp` kopyaları (`artifacts` klasörü) büyük olduğu için girmez, ayrıca yedekle. Geri yükleme (Auralith kapalıyken): `auralith.exe --restore <yedek.zip>`. O anki veriler silinmez, ayrı klasöre taşınır.
 
 **Güncelleme.** Ayarlar > Sürüm. Auralith günde bir kez GitHub'daki sürüm etiketlerini sorar; kapatabilirsin. Kurmadan önce kayıtların, ayarların ve notların yedeklenir; bunlar program klasörünün dışındadır ve güncelleme onlara dokunmaz. Kodda yaptığın değişiklikler yeni sürümle birleştirilir; önceki hâlleri `git for-each-ref refs/auralith/yedek` ile bulunur. Çakışma varsa güncelleme yapılmaz. Yeni sürüm açılmazsa eskisine dönülür. Güncelleme yalnız `git clone` ile kurulmuş kopyada çalışır.
 
-**Gizlilik.** İsteğin, proje özeti (kanal ve pattern adları, notalar), kurulu plugin adları, kütüphanenden seçilmiş ses dosyası adları, son ölçümler ve ilgili notlar seçtiğin modelin sağlayıcısına gider. Ses dosyası gitmez.
+**Gizlilik.** İsteğin, proje özeti (kanal, mixer, pattern adları; kayıtlı dosyadaki notalar ve Playlist düzeni), kurulu plugin adları, kütüphanenden seçilmiş ses dosyası adları, son yerel ölçümler, `00-Identity/Produktor.md` ve ilgili hafıza notları seçtiğin model sağlayıcısına gider. Kısa ses kaydı (`privacy.cloud_audio`) varsayılan olarak gönderilmez; yalnız **Ayarlar > Gizlilik ve izinli klasörler** altından izin verirsen ve dinleme yapılırsa seçili dinleyici yapay zekâya gider. Tam WAV dosyaların ve `.flp` projelerin gönderilmez.

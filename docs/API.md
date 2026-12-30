@@ -3,7 +3,7 @@
 - Yalnız `127.0.0.1`. `/v1/health` dışındaki her `/v1` isteği `X-Auralith-Token` başlığı ister. Panel anahtarı `/#t=<anahtar>` parçasından okur.
 - Hata gövdesi: `{"error": {"code": "stale_revision", "message": "Türkçe açıklama"}}`. Kodlar: 401, 403, 404, 409, 422, 503.
 - Panel `health.protocol` değerini kendi sürümüyle karşılaştırır.
-- Tipler: `backend/auralith/core/contracts.py`.
+- Tipler: `backend/auralith/core/contracts.py`, `backend/auralith/core/config.py`.
 
 | Method/path | İstek | Yanıt |
 |---|---|---|
@@ -58,8 +58,11 @@ Run      = {id, project_id, prompt, mode, status, base_revision, summary, error,
             result_revision_id|null}
 Plan     = {id, run_id, base_revision, risk, needs_approval, proposal:Proposal, diff:[{op, target, before, after}]}
 Proposal = {summary, verdict:"liked"|"disliked"|null, listen:{start_bar, seconds}|null, operations, samples:[{id, use, name}], evidence, uncertainties, verification_plan}
-Artifact = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
+Artifact  = {id, project_id, revision_id, kind, created_at, status, analysis:{metrics}|null}
+Config.ui = {producer_name:str, theme:"mor"|"mavi"|"kirmizi"|"yesil"|"sari"|"kontrast", open_with_fl:bool}
 ```
+
+`Config.ui`: `producer_name` (en çok 60 karakter; boşsa panel ilk açılışta sorar, değişince `00-Identity/Produktor.md` güncellenir), `theme` (varsayılan `"mor"`), `open_with_fl` (varsayılan `true`; FL Studio açılınca sohbet balonunun gelmesi).
 
 Run durumları: `queued, running, awaiting_approval, awaiting_human, done, failed, cancelled`.
 
