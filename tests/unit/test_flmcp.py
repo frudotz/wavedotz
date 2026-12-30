@@ -1,4 +1,5 @@
 """FL adaptörünün köprü sözleşmesi. Köprü taklittir; gerçek FL Studio kanıtı değildir."""
+import os
 from pathlib import Path
 
 import pytest
@@ -713,6 +714,42 @@ def test_effect_is_added_and_tuned_later_then_both_are_undone(fx):
     assert b.db[(1, 0)] == 0 and b.mx[1]["slots"]
     gw.restore(gw.store.revision_no(project["id"], 1)["id"])
     assert not b.mx[1]["slots"]
+
+
+def test_knob_with_a_worded_end_is_searched(fx):
+    _, gw, _ = fx
+    at = []
+
+    def call(action, **p):
+        at.append(p["value"])
+        hz = p["value"] * 3000
+        return {"value": p["value"], "value_string": "Off" if hz < 20 else f"{hz:.0f}Hz"}
+    gw.daw._call = call
+    assert abs(gw.daw._seek({}, "300 Hz")["value"] - 0.1) < 0.003 and len(at) < 20
+    assert gw.daw._seek({}, "0.3kHz")["value_string"].endswith("Hz")
+    assert gw.daw._seek({}, "9000Hz") is None and gw.daw._seek({}, "5 dB") is None
+
+
+def test_one_refused_knob_does_not_undo_the_rest(fx):
+    b, gw, _ = fx
+    out = planned(gw, EFFECT)()
+    out = planned(gw, {**PARAM, "value": "90 dB"}, TEMPO)()
+    assert out.status == "applied" and out.applied == 1 and "Atlanan ayar" in out.message
+    assert b.db[(1, 0)] == 0 and b.mx[1]["slots"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows")
+def test_our_copy_is_recognised_under_its_redirected_path(fx, tmp_path):
+    import _winapi
+    b, gw, _ = fx
+    real, link = tmp_path / "gercek", tmp_path / "baglanti"
+    real.mkdir()
+    _winapi.CreateJunction(str(real), str(link))
+    copy = gw.daw.checkpoint(link, gw.daw.snapshot())
+    before = gw.daw.snapshot().tempo_bpm
+    b.tempo = before + 7
+    gw.daw.restore(copy.resolve())
+    assert gw.daw.snapshot().tempo_bpm == before
 
 
 def test_undo_falls_back_to_the_file_when_fl_history_is_not_enough(fx):
