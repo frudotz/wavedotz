@@ -33,7 +33,6 @@
       </button>
     </div>
   </header>
-  <div id="crystal" class="crystal"></div>
 
   <div id="fakeBanner" class="banner banner-warn" role="status" hidden>Deneme modu: gerçek FL Studio bağlı değil</div>
   <div id="protocolBanner" class="banner banner-error" role="alert" hidden></div>
@@ -56,14 +55,16 @@
   <dialog id="welcome" class="welcome" aria-labelledby="welcomeTitle"></dialog>
 
   <form id="composer" class="composer">
-    <div class="composer-controls">
-      <select id="modeSelect" class="bar-select" aria-label="Çalışma modu"></select>
-      <select id="providerSelect" class="bar-select" aria-label="Sağlayıcı"></select>
-      <button id="providerLoginBtn" class="btn-secondary btn-compact" type="button" hidden>Giriş yap</button>
-    </div>
     <div class="composer-bar">
-      <div id="growWrap" class="grow-wrap" data-value="">
-        <textarea id="promptInput" rows="1" aria-label="Mesaj" placeholder="Projede ne yapayım?"></textarea>
+      <div class="composer-main">
+        <div id="growWrap" class="grow-wrap" data-value="">
+          <textarea id="promptInput" rows="1" aria-label="Mesaj" placeholder="Projede ne yapayım?"></textarea>
+        </div>
+        <div class="composer-controls">
+          <select id="modeSelect" class="bar-select" aria-label="Çalışma modu"></select>
+          <select id="providerSelect" class="bar-select" aria-label="Sağlayıcı"></select>
+          <button id="providerLoginBtn" class="btn-secondary btn-compact" type="button" hidden>Giriş yap</button>
+        </div>
       </div>
       <button id="sendBtn" class="btn-send" type="submit" aria-label="Gönder" title="Gönder"></button>
     </div>
