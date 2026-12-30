@@ -180,6 +180,11 @@ class Engine:
                  # hata metinleri yerel dosya yolu içerebilir; modele yalnız sonuç türü gider
                  "sonuç": r["summary"][:400] if r["status"] == S.DONE else OUTCOME.get(r["status"], "")} for r in reversed(rows)]
 
+    def _last_applied(self, run: dict) -> bool:
+        """Beğeni ancak bir önceki çalışma projeyi değiştirdiyse kaydetme sayılır."""
+        last = next((r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]), None)
+        return bool(last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"])
+
     def _think(self, run: dict, feedback: str = "", metrics: dict | None = None,
                deadline: float | None = None) -> None:
         rid, budget = run["id"], run["budget"]
@@ -228,6 +233,13 @@ class Engine:
                                "İkinci görüş üzerine plan değişti, düzeltmeyi kontrol et: ") + x for x in asked])
         if self.cancels[rid].is_set():
             raise ProviderCancelled("Durduruldu.")
+        if plan.proposal.verdict == "liked" and req.mode != Mode.READ_ONLY and self._last_applied(run):
+            try:
+                said = self.gateway.save(run["project_id"])
+            except AuralithError as e:
+                said = str(e)
+            self.store.emit(rid, "project.saved", message=said)
+            plan.proposal.summary = f"{plan.proposal.summary[:3000]}\n\n{said[:900]}"
         if not plan.proposal.operations:
             if plan.proposal.samples:  # panel kiti çalışma kaydından okur
                 self.store.move_run(rid, {S.RUNNING}, S.RUNNING, plan=plan)

@@ -252,6 +252,8 @@ class SamplePick(Strict):
 
 class Proposal(Strict):
     """Ajanın tek çıktısı."""
+    # Kullanıcının mesajı bir önceki değişiklik hakkında ne diyor; "liked" projeyi kaydettirir
+    verdict: Literal["liked", "disliked"] | None = None
     summary: str = Field(min_length=1, max_length=4000)
     operations: list[Operation] = Field(default_factory=list, max_length=200)
     samples: list[SamplePick] = Field(default_factory=list, max_length=32)
@@ -267,7 +269,7 @@ class Plan(Strict):
     risk: Risk
     proposal: Proposal
     diff: list[dict[str, Any]] = Field(default_factory=list)
-    # Snapshot'ın göstermediği notalar ezilecekse: planın dayandığı kaydedilmiş dosyanın izi
+    # Snapshot'ın göstermediği notalar ezilecekse: plan hazırlanırken okunan notaların özetleri (JSON)
     saved_state: str | None = None
     needs_approval: bool = True
 

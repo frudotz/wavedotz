@@ -16,7 +16,7 @@ from . import __version__, update
 from .audio import analysis, mastering, render_qa
 from .core import config as cfg
 from .core.contracts import FeedbackIn, MemoryHit, PreferenceStatus, Proposal, Strict, new_id
-from .core.errors import Conflict, Forbidden, Invalid, Unavailable
+from .core.errors import AuralithError, Conflict, Forbidden, Invalid, Unavailable
 from .daw.base import DawAdapter
 from .daw.fake import FakeDaw
 from .daw.gateway import Gateway
@@ -195,7 +195,15 @@ class Services:
         candidate = self.feedbacks.curate(fid)
         if candidate:
             candidate = self.preferences.validate(candidate.id)
-        return {"id": fid, "candidate": candidate}
+        saved = None
+        if f.decision == "approve":
+            pid = self.store.revision(f.revision_id)["project_id"]
+            try:
+                if self.store.project(pid)["active_revision_id"] == f.revision_id:
+                    saved = self.gateway.save(pid)
+            except AuralithError as e:
+                saved = str(e)
+        return {"id": fid, "candidate": candidate, "saved": saved}
 
     def master(self, artifact_id: str, profile: mastering.DeliveryProfile) -> dict:
         """Render'dan yeni bir master dosyası üretir; kaynak değişmez."""

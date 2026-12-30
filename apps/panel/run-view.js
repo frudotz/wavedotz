@@ -235,6 +235,7 @@ export function applyRunEvent(item, event) {
     case "verify.completed":
     case "render.ready":
     case "analysis.ready":
+    case "project.saved":
     case "restore.completed":
       if (data.message) item.notices.push({ kind: "info", text: data.message });
       break;
@@ -579,6 +580,7 @@ function renderFeedback(slot, item, context, handlers) {
         `Değerlendirme kaydedildi (${FEEDBACK_DONE_LABELS[fb.decision] || fb.decision}).`,
       ),
     );
+    if (fb.saved) doneBox.append(el("span", "dim", fb.saved));
     if (fb.candidate) {
       const candRow = el("div", "feedback-candidate");
       candRow.append(

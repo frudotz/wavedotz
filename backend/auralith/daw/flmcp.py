@@ -4,8 +4,8 @@ Paketin MCP sunucusu ve araçları kullanılmaz; yalnız dosya tabanlı köprü 
 nota betiği tetikleyicisi çağrılır. Köprü FL içinde sabit bir işlem listesi çalıştırır.
 
 FL'nin API sınırları yüzünden:
-- Açık proje komutla kaydedilmez (kullanıcının dosyasının üzerine yazardı). Kontrol noktası,
-  proje kaydedilmişken diskteki .flp'nin kopyasıdır.
+- Açık proje yalnız kullanıcı sonucu beğenince kaydedilir. Kontrol noktası diskteki son kaydın
+  kopyası ve canlı alanların okunmuş hâlidir; kaydedilmemiş değişiklikler kopyada yoktur.
 - Geri dönüş .flp'yi yeniden açamaz; değiştirdiğimiz alanları eski değerlerine yazar ve
   Gateway sonucu geri okuyarak doğrular.
 """
@@ -38,7 +38,6 @@ NOTE_EXTRA = ("velocity", "pan", "release", "fcut", "fres", "color", "pitchofs",
 LOST = re.compile(r"unavailable|status unknown|timed out|no response", re.I)
 NO_FILE = ("Açık projenin dosyası belirlenemedi. Yeni kaydedildiyse Ayarlar'dan yolunu yaz. Aynı adda başka projen "
            "varsa FL açık olanın yolunu bildirmediği için projeyi farklı bir adla kaydet.")
-UNSAVED = "Projede kaydedilmemiş değişiklik var. FL Studio'da Ctrl+S ile kaydedip yeniden dene."
 READS = {"project.metadata", "mixer.snapshot", "channels.all", "patterns.list"}
 CAPS: dict[str, tuple[Support, str, str]] = {
     "project.read": (PART, "Kanal, mixer ve pattern listesi okunur", "Notalar ve playlist klipleri okunmaz"),
@@ -57,7 +56,7 @@ CAPS: dict[str, tuple[Support, str, str]] = {
     "sample.load": (NO, "FL API'si kanala ses yüklemeyi açmıyor", "Hazırlanan kit klasöründen Channel Rack'e sürükle"),
     "audio.capture": (NO, "Doğrulanmadı", "WAV olarak dışa aktar"),
     "render": (NO, "FL açıkken komutla render alınamıyor", "WAV dışa aktarıp panelden ekle"),
-    "checkpoint": (PART, "Kaydedilmiş .flp'nin kopyası", "Önce Ctrl+S"),
+    "checkpoint": (PART, "Son kaydedilen .flp'nin kopyası ve canlı alanlar", "Kaydedilmemiş değişiklik kopyada yok"),
     "restore": (PART, "Değişen alanlar geri yazılır; .flp yeniden açılmaz", "Kopyayı FL'de elle aç"),
     "manual_change_detection": (PART, "Notalar ve playlist dışındaki değişiklikler görülür", ""),
 }
@@ -152,6 +151,11 @@ def _same_notes(wrote: list[dict], read: list[dict]) -> bool:
         x[0] == y[0] and all(abs(p - q) <= 1 / 128 for p, q in zip(x[1], y[1])) for x, y in zip(a, b))
 
 
+def _trace(path: Path) -> tuple[str, int, int]:
+    st = path.stat()
+    return str(path), st.st_mtime_ns, st.st_size
+
+
 def _clamp(v: Any, low: float, high: float, default: float) -> float:
     if not isinstance(v, int | float) or math.isnan(v):
         return default
@@ -182,6 +186,7 @@ class FlMcpDaw:
         self.held: Any = None  # tek yazar kilidi (services.make_daw)
         self._open: str | None = None  # son okunan projenin dosya adı
         self._base: Path | None = None  # _undo'nun geçerli olduğu kopya
+        self._copied: tuple[str, int, int] | None = None  # _base'in alındığı dosyanın izi
         self._lock = threading.RLock()
         self._probed = (float("-inf"), False)
 
@@ -354,15 +359,20 @@ class FlMcpDaw:
     def _export(self, pattern: int, channel: int) -> list[dict]:
         return self._roll(pattern, channel, [{"action": "export_only"}])
 
-    def saved_state(self) -> str:
+    def save(self) -> None:
         with self._lock:
             snap = self.snapshot()
             if not snap.path:
                 raise DawError(NO_FILE)
-            if snap.dirty:
-                raise DawError(UNSAVED)
-            st = Path(snap.path).stat()
-            return f"{st.st_mtime_ns}:{st.st_size}"
+            if not snap.dirty:
+                return
+            before = _trace(Path(snap.path))
+            self._call("project.save")
+            end = time.monotonic() + 20
+            while _trace(Path(snap.path)) == before or self._call("project.metadata").get("has_unsaved_changes") is not False:
+                if time.monotonic() > end:
+                    raise DawError("FL Studio projeyi kaydettiğini bildirmedi; Ctrl+S ile kaydet.")
+                time.sleep(0.2)
 
     def note_digest(self, pattern: int, channel: int) -> str:
         with self._lock:
@@ -421,30 +431,35 @@ class FlMcpDaw:
             snap = self.snapshot()
             if not snap.path:
                 raise DawError(NO_FILE)
-            if snap.dirty:
-                raise DawError(UNSAVED)
             if snap.path != expected.path or ops.mismatches(expected, snap, exact=True):
                 raise DawError("Proje değişti ya da başka bir proje açıldı.")
             src = Path(snap.path)
-            before = src.stat()
+            before = _trace(src)
             out = target / src.name
             tmp = out.with_suffix(".tmp")
-            shutil.copyfile(src, tmp)
-            after = src.stat()
-            if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+            try:  # dosya kaydedilmediyse son kopyayla aynıdır; büyük projede diski doldurma
+                if self._copied != before or not self._base:
+                    raise OSError
+                os.link(self._base, tmp)
+            except OSError:
+                shutil.copyfile(src, tmp)
+            if before != _trace(src):
                 tmp.unlink()
                 raise DawError("Proje kopyalanırken kaydedildi; yeniden dene.")
             os.replace(tmp, out)
             (target / "durum.json").write_text(snap.model_dump_json(), encoding="utf-8")
             self._undo.clear()
             self._created.clear()
-            self._base = out
+            self._base, self._copied = out, before
             return out
 
     def restore(self, checkpoint: Path, expected: Snapshot | None = None) -> None:
         with self._lock:
             if checkpoint != self._base:
                 # Notalar okunamadığı için eski kopyaya alan alan dönmek eksik kalırdı.
+                state = checkpoint.parent / "durum.json"
+                if state.is_file() and Snapshot.model_validate_json(state.read_text(encoding="utf-8")).dirty:
+                    raise DawError("Bu revizyon hiç kaydedilmemişti; dosyası yok. Kaydedilmiş bir revizyon seç.")
                 raise DawError(f"FL Studio açık projeyi komutla değiştiremiyor. Hazırlanan kopyayı FL'de aç: "
                                f"{self._copy_out(checkpoint)}")
             try:

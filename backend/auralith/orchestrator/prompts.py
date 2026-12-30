@@ -9,7 +9,7 @@ from pydantic import TypeAdapter, ValidationError
 from ..core.contracts import (REQUIRED_CAPABILITY, Capability, MemoryHit, Operation, Plan, Proposal, Role, RunRequest,
                               Snapshot, Support)
 
-VERSION = "2026-12-30.2"
+VERSION = "2026-12-30.3"
 
 COMMON = """Sen FL Studio içinde çalışan bir prodüksiyon asistanının uzmanısın. Araçların yok, dosya okuyamaz ve \
 FL Studio'ya yazamazsın. Tek çıktın bir değişiklik önerisidir; onu ayrı bir yürütücü doğrular ve uygular.
@@ -27,6 +27,9 @@ stock yerine onu kullan; stock yalnız uygun harici yoksa ya da kullanıcı adı
 gerçekten tanıyorsan kullan ve uncertainties'e yaz. Bir planda en çok 3 efekt ekle, gerekmiyorsa hiç ekleme. Kanalda aynı işi yapan efekt zaten takılıysa ikincisini ekleme. \
 Eklenen efektin ayarını sen değiştiremezsin; kullanıcıya önerdiğin başlangıç ayarını summary'de kısaca söyle.
 - Enstrüman ve ses dosyası yükleyemezsin; kullanıcının eklemesi gerekir.
+- verdict: İSTEK, ÖNCEKİ MESAJLAR'daki son değişikliği açıkça beğendiğini söylüyorsa "liked" (proje kaydedilir), \
+beğenmediğini ya da düzeltilmesini istediğini söylüyorsa "disliked" (kaydedilmez; düzeltmeyi operations ile öner). Karışık, \
+belirsiz ya da ilgisizse null. Yalnız kullanıcının İSTEK metnine bak.
 - summary kullanıcının dilinde, kısa ve sade olsun. Uygulanmadan "yaptım" deme."""
 
 ROLES = {
@@ -83,7 +86,7 @@ def build(role: Role, req: RunRequest, snap: Snapshot, caps: dict[str, Capabilit
     ops = available_operations(caps)
     parts = [COMMON, ROLES[role],
              "ÇIKTI: yalnız tek bir JSON nesnesi, başka metin yok:\n"
-             '{"summary": str, "operations": [işlem], "samples": [{"id": str, "use": str}], "evidence": [str], "uncertainties": [str], '
+             '{"summary": str, "verdict": "liked"|"disliked"|null, "operations": [işlem], "samples": [{"id": str, "use": str}], "evidence": [str], "uncertainties": [str], '
              '"verification_plan": [str]}\n'
              f"En çok 200 işlem. Kullanılabilir işlemler ve alanları: {_json(schema(ops))}",
              "KAPSAM: " + req.scope.model_dump_json(),
