@@ -141,7 +141,7 @@ class ChannelLoader:
     def busy(self) -> str:
         """Şu an kanal eklenemiyorsa nedeni; kullanıcının şarkısı ya da menüsü kapatılmaz."""
         if self.call("transport.status").get("is_playing"):
-            return "Kanal eklemek için FL Studio'da çalmayı durdur."
+            return "Bunun için FL Studio'da çalmayı durdur."
         return "FL Studio'da açık bir menü var; onu kapat." if self.screen.menus() else ""
 
     def ready(self) -> None:

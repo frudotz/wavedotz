@@ -227,8 +227,7 @@ class Engine:
     def _last_applied(self, run: dict) -> dict | None:
         """Yorum ancak bir önceki çalışma projeyi değiştirdiyse o değişikliğe aittir."""
         last = next((r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]), None)
-        done = last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"] \
-            and not ops.file_plan(Plan.model_validate(last["plan"]).proposal)
+        done = last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"]
         return last if done else None
 
     def _think(self, run: dict, feedback: str = "", metrics: dict | None = None,
@@ -486,8 +485,6 @@ class Engine:
                                 "FL Studio uzun süre meşgul kaldı; projede değişiklik yapılmadı. Şarkıyı durdurup isteğini yeniden yaz.")
         if out.status == "cancelled" and not cancel.is_set():
             raise BudgetExceeded(f"Süre sınırı doldu. {out.message}")
-        if out.status == "prepared":
-            return self._finish(rid, S.DONE, out.message)
         if out.status != "applied":
             status = {"cancelled": S.CANCELLED, "restored": S.FAILED}.get(out.status, S.AWAITING_HUMAN)
             return self._finish(rid, status, out.message)

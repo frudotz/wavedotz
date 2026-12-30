@@ -99,7 +99,7 @@ def prepare(src: Path, out: Path, operations: list[Operation], channels: int,
     touched: set[int] = set()
     added: list[dict] = []
     mixer: dict[str, dict] = defaultdict(dict)
-    clips = None
+    clips, adding = None, False
     for op in operations:
         match op.type:
             case "add_sample_channel":
@@ -115,7 +115,7 @@ def prepare(src: Path, out: Path, operations: list[Operation], channels: int,
                     + [_note(n, op.channel, ppq) for n in op.notes], key=lambda n: n["position_ticks"])
                 touched.add(op.pattern)
             case "arrange_patterns":
-                clips = op.clips
+                clips, adding = op.clips, op.keep
             case "set_mixer_volume":
                 mixer[str(op.track)]["volume_db"] = op.volume_db
             case "set_mixer_pan":
@@ -128,7 +128,7 @@ def prepare(src: Path, out: Path, operations: list[Operation], channels: int,
                 raise DawError(f"Bu işlem dosya kopyasında yapılamaz: {op.type}")
 
     old = _clips(info)
-    keep = [c for c in old if c["kind"] != "pattern"]
+    keep = old if adding else [c for c in old if c["kind"] != "pattern"]
     places = []
     for c in clips or []:
         size = _bars(notes[c.pattern], bar)
@@ -138,7 +138,7 @@ def prepare(src: Path, out: Path, operations: list[Operation], channels: int,
         start, end = (c.start_bar - 1) * bar, (c.start_bar - 1 + c.bars) * bar
         if any(k["track"] == c.track and k["position_ticks"] < end and start < k["position_ticks"] + k["length_ticks"]
                for k in keep):
-            raise DawError(f"Playlist'in {c.track}. satırında o ölçülerde ses klibi var; pattern'ler için başka satır seç.")
+            raise DawError(f"Playlist'in {c.track}. satırında o ölçülerde klip var; başka satır seç.")
 
     fresh = [{"index": i, "name": names.get(i, f"Pattern {i}"), "notes": notes[i]} for i in sorted(touched - known)]
     changed = [{"index": i, "notes": notes[i], **({"name": names[i]} if i in names else {})}
@@ -148,7 +148,7 @@ def prepare(src: Path, out: Path, operations: list[Operation], channels: int,
         stage.write_bytes(data)
         try:
             used = sorted({c["pattern"] for c in old if c["kind"] == "pattern"})
-            if clips is not None and used:
+            if clips is not None and used and not adding:
                 cleared = Path(folder) / "bos.flp"
                 delete_clips(stage, cleared, pattern=used, beats_per_bar=bar / ppq, dry_run=False)
                 stage = cleared
@@ -183,9 +183,9 @@ def _verify(before: dict, after: dict, got: dict[int, list], notes: dict[int, li
     if clips is None:
         ok = ok and now == _clips(before)
     else:
-        want = sorted((p["pattern"], p["track"], round((p["start_bar"] - 1) * bar), round(p["length_bars"] * bar))
-                      for p in places)
+        want = sorted([(p["pattern"], p["track"], round((p["start_bar"] - 1) * bar), round(p["length_bars"] * bar))
+                       for p in places] + [where(c) for c in keep if c["kind"] == "pattern"])
         ok = ok and sorted(where(c) for c in now if c["kind"] == "pattern") == want \
-            and [c for c in now if c["kind"] != "pattern"] == keep
+            and [c for c in now if c["kind"] != "pattern"] == [c for c in keep if c["kind"] != "pattern"]
     if not ok:
         raise DawError("Hazırlanan dosya geri okununca beklenen sonucu vermedi; kullanılmadı.")

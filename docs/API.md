@@ -71,7 +71,7 @@ checkpoint.created, operation.applied, operation.failed, verify.completed, rende
 restore.completed, project.saved, file.ready, audio.capture, beat.heard, playback.waiting, memory.learned, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
 `operation.applied`: `op, target, before, after`. `operation.failed`: `op, target, message`. `plan.ready`: `plan_id, risk`.
 Ölçüm sorunları `analysis.metrics.problems` içindedir.
-`file.ready`: diziliş (`arrange_patterns`) içeren plan yeni bir .flp'ye yazıldı; açık proje değişmez, revizyon açılmaz.
+`file.ready`: diziliş (`arrange_patterns`) onaylandı; proje yedeklenip kaydedildi, dosyası değiştiriliyor ve FL aynı projeyle yeniden açılıyor. Sonuç geri okunur, yeni revizyon açılır. `arrange_patterns.keep=true` mevcut klipleri korur, yalnız ekler.
 `audio.capture`: model şarkıyı duymak istedi (`Proposal.listen`); kayıt, ölçüm ve izin varsa dinleme aynı çalışmada, en çok bir kez yapılır. Kayıtta `metrics.kayıt` ve `metrics.dinleme` bulunur, seviye eşitlidir.
 `playback.waiting`: plan kanal ekliyor ama FL çalıyor (haber verilip durdurulur) ya da bir menüsü açık; engel kalkınca kendiliğinden uygulanır (en çok 10 dk beklenir).
 `beat.heard`: sesi etkileyen değişikliğin eski ve yeni hâli karşılaştırmalı dinletildi (`ok`); uymuyorsa aynı çalışmada en çok 2 kez düzeltilir, karar zevke bağlıysa ya da hâlâ uymuyorsa kullanıcıya sorulur. Yazılan pattern ya da modelin o çalışmada dinlediği yer kullanılır; ikisi de yoksa dinletilmez. Düzeltme yalnız o çalışmanın yazdığı yerlere dokunuyorsa yeniden onay sorulmaz.

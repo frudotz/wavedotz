@@ -135,26 +135,23 @@ def test_antigravity_listens_in_the_given_folder(tmp_path, monkeypatch):
 
 
 # --- plan akışı -------------------------------------------------------------
-def offline(st, tmp_path):
+def offline(st):
     st.s.daw.unsupported -= {"sample.load", "playlist.write"}
-    st.s.daw.folder = tmp_path
 
 
 CLIPS = {"type": "arrange_patterns", "clips": [{"pattern": 1, "track": 1, "start_bar": 1, "bars": 8}]}
 
 
-def test_arrangement_becomes_a_new_file_and_open_project_stays(studio, tmp_path):
-    st = studio({"summary": "Dizer", "operations": [CLIPS]})
-    offline(st, tmp_path)
-    waiting = st.run("patternleri diz")
-    assert waiting["status"] == "awaiting_approval" and not (tmp_path / "hazir.fake.json").exists()
-    run = st.decide(waiting)
-    assert run["status"] == "done" and "hazir.fake.json" in run["summary"] and st.s.daw.writes == 0
-    assert (tmp_path / "hazir.fake.json").is_file() and run["result_revision_id"] is None
-    st.model.answers.append({"summary": "Güzel", "verdict": "liked", "operations": []})
+def test_arrangement_changes_the_open_project_after_approval(studio):
+    st = studio({"summary": "Dizer", "operations": [CLIPS]}, {"summary": "Geri", "verdict": "undo", "operations": []})
+    offline(st)
     st.s.daw.state.dirty = True
-    st.run("beğendim")
-    assert st.s.daw.state.dirty  # kopya beğenildi; açık projede kaydedilecek değişiklik yok
+    waiting = st.run("patternleri diz")
+    assert waiting["status"] == "awaiting_approval" and st.s.daw.state.dirty  # onaydan önce kaydedilmez
+    assert "yeniden açılır" in waiting["plan"]["diff"][0]["after"]
+    run = st.decide(waiting)
+    assert run["status"] == "done" and run["result_revision_id"] and not st.s.daw.state.dirty
+    assert "file.ready" in st.types(run) and "Son değişiklik geri alındı" in st.run("geri al")["summary"]
 
 
 @pytest.mark.parametrize("extra,why", [
@@ -165,7 +162,7 @@ def test_arrangement_becomes_a_new_file_and_open_project_stays(studio, tmp_path)
 ])
 def test_bad_file_plan_goes_back_to_the_model(studio, tmp_path, extra, why):
     st = studio({"summary": "x", "operations": [CLIPS, extra]}, {"summary": "tamam", "operations": []})
-    offline(st, tmp_path)
+    offline(st)
     assert st.run("diz")["status"] == "done"
     assert why in st.model.prompts[1]
 
@@ -214,6 +211,16 @@ def test_copy_gets_channel_notes_and_playlist_and_source_is_untouched(song, tmp_
         flp_file.prepare(src, out, todo, 2, lambda i: wav, dry_run=False)
 
 
+def test_clips_can_be_added_without_touching_the_existing_ones(song, tmp_path):
+    src, wav = song
+    add = {"type": "arrange_patterns", "keep": True, "clips": [{"pattern": 1, "track": 2, "start_bar": 5, "bars": 4}]}
+    flp_file.prepare(src, tmp_path / "yeni.flp", ops(add), 2, lambda i: wav, dry_run=False)
+    assert flp_file.layout(tmp_path / "yeni.flp")["playlist"] == {1: [["pattern 1", 1, 4]], 2: [["pattern 1", 5, 4]]}
+    add["clips"][0] |= {"track": 1, "start_bar": 3}
+    with pytest.raises(DawError, match="başka satır"):
+        flp_file.prepare(src, tmp_path / "y.flp", ops(add), 2, lambda i: wav, dry_run=False)
+
+
 def test_long_tail_does_not_stretch_the_pattern(song):
     assert flp_file.layout(song[0])["patternler"][1]["ölçü"] == 4  # son nota 4. ölçüde başlar, 6.'ya sarkar
 
@@ -234,22 +241,10 @@ def test_too_many_channels_or_effects_are_refused_whatever_the_model_says(studio
     from auralith.core.contracts import Scope
     from auralith.daw.ops import review
     st = studio()
-    offline(st, tmp_path)
+    offline(st)
     for rows in (add, fx):
         with pytest.raises(Invalid, match="en çok"):
             review(st.s.daw.state, Proposal(summary="x", operations=rows), Scope(), st.s.daw.capabilities())
-
-
-def test_dirty_project_asks_the_user_to_save(studio, tmp_path, monkeypatch):
-    from auralith.daw.base import DawDirty
-    st = studio({"summary": "Dizer", "operations": [CLIPS]})
-    offline(st, tmp_path)
-
-    def dirty(*a, **k):
-        raise DawDirty("kaydedilmemiş değişiklik var")
-    monkeypatch.setattr(st.s.daw, "prepare", dirty)
-    run = st.run("diz")
-    assert run["status"] == "failed" and "kaydedilmemiş" in run["error"] and len(st.model.prompts) == 1
 
 
 def limited(st, **budget):
