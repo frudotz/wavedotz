@@ -18,13 +18,17 @@ import math
 import os
 import re
 import shutil
+import tempfile
 import threading
 import time
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from ..core.contracts import (CAPABILITY_NAMES, Capability, ChannelState, MixerTrackState, Note, Operation,
-                              PatternState, Snapshot, Support)
+                              PatternState, Snapshot, Support, new_id)
+from ..library import fl_paths
 from . import ops
 from .base import DawDisconnected, DawError
 
@@ -47,8 +51,9 @@ CAPS: dict[str, tuple[Support, str, str]] = {
     "mixer.write": (OK, "Geri okunur", ""),
     "mixer.routing": (OK, "Kanal → mixer ataması geri okunur", ""),
     "plugin.read": (PART, "Yalnız mixer efektlerinin adları", ""),
-    "plugin.write": (NO, "Birim kalibrasyonu doğrulanmadı", "Öneriyi elle uygula"),
-    "sample.load": (NO, "Doğrulanmadı", "Tarayıcıdan sürükle"),
+    "plugin.write": (NO, "Parametre birimleri doğrulanmadı", "Öneriyi elle uygula"),
+    "plugin.load": (PART, "Efekt ilk boş yuvaya eklenir, yuva geri okunur", "Efekti elle kaldır; FL API'si kaldıramaz"),
+    "sample.load": (NO, "FL API'si kanala ses yüklemeyi açmıyor", "Hazırlanan kit klasöründen Channel Rack'e sürükle"),
     "audio.capture": (NO, "Doğrulanmadı", "WAV olarak dışa aktar"),
     "render": (NO, "FL açıkken komutla render alınamıyor", "WAV dışa aktarıp panelden ekle"),
     "checkpoint": (PART, "Kaydedilmiş .flp'nin kopyası", "Önce Ctrl+S"),
@@ -119,7 +124,7 @@ class FlMcpDaw:
     name = "flmcp"
 
     def __init__(self, project_file: Path | None = None, client: Any = None, piano_roll: Any = None,
-                 window_name=window_project_name, find=find_projects):
+                 window_name=window_project_name, find=find_projects, fl_dir: Path | None = None):
         if client is None:
             try:
                 from fl_studio_mcp import file_bridge
@@ -131,6 +136,8 @@ class FlMcpDaw:
         self.project_file, self.window_name, self.find = project_file, window_name, find
         # son kontrol noktasından beri ezilen ham notalar ve yerlerine yazdıklarımızın özeti
         self._undo: list[list] = []
+        self.fl_dir = fl_dir or fl_paths.install_dir()
+        self.find_effect: Callable[[str], Path | None] = lambda name: None  # ad -> .fst (Services bağlar)
         self.held: Any = None  # tek yazar kilidi (services.make_daw)
         self._open: str | None = None  # son okunan projenin dosya adı
         self._base: Path | None = None  # _undo'nun geçerli olduğu kopya
@@ -239,9 +246,29 @@ class FlMcpDaw:
                     self._call("patterns.rename", index=op.pattern, name=op.name)
                 case "write_notes":
                     return self._write_notes(op.pattern, op.channel, op.notes, notes)
+                case "load_effect":
+                    self._load_effect(op.track, op.plugin)
                 case _:
                     raise DawError(f"Tanınmayan işlem: {op.type}")
         return None
+
+    def _load_effect(self, track: int, name: str) -> None:
+        preset = self.find_effect(name)
+        if not preset or not preset.is_file():
+            raise DawError(f"'{name}' FL'nin plugin veritabanında yok. FL'de Plugin Manager ile tara.")
+        if not self.fl_dir:
+            raise DawError("FL Studio'nun kurulum klasörü bulunamadı.")
+        if preset.drive.casefold() != self.fl_dir.drive.casefold():  # FL yalnız kendi sürücüsünden yükler
+            copy = Path(tempfile.gettempdir()) / f"auralith-{new_id('fx')}.fst"
+            if copy.drive.casefold() != self.fl_dir.drive.casefold():
+                raise DawError("Plugin veritabanı FL Studio'dan farklı bir sürücüde; efekti elle ekle.")
+            shutil.copyfile(preset, copy)
+            try:
+                self._call("mixer.loadEffect", track=track, preset=str(copy), fl_dir=str(self.fl_dir))
+            finally:
+                copy.unlink(missing_ok=True)
+            return
+        self._call("mixer.loadEffect", track=track, preset=str(preset), fl_dir=str(self.fl_dir))
 
     def _roll(self, pattern: int, channel: int, actions: list[dict]) -> list[dict]:
         """İşlemleri çalıştırır; hedefteki notaların ham durumunu (pan, renk, slide… dahil) döndürür."""
@@ -384,6 +411,10 @@ class FlMcpDaw:
                                            ("muted", "mixer.mute", "muted"), ("name", "mixer.setName", "name")):
                     if getattr(a, field) != getattr(b, field):
                         self._call(action, track=b.index, **{arg: getattr(b, field)})
+            added = [f"{a.name}: {', '.join((Counter(a.plugins) - Counter(b.plugins)).elements())}"
+                     for a, b in zip(now.mixer, want.mixer) if Counter(a.plugins) - Counter(b.plugins)]
+            if added:
+                raise DawError("Eklenen efekt komutla kaldırılamıyor, elle kaldır: " + "; ".join(added) + ".")
 
     def _copy_out(self, checkpoint: Path) -> Path:
         """Arşiv kopyası düzenlenmesin diye projenin yanına yeni bir dosya koyar; üzerine yazmaz."""

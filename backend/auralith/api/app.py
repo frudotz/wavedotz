@@ -18,6 +18,7 @@ from ..audio import ab, mastering
 from ..core.config import Config
 from ..core.contracts import TERMINAL, FeedbackIn, RunRequest, Strict
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, NotFound
+from ..library.samples import MEDIA as SAMPLE_MEDIA
 from ..services import CardIn, Services
 
 PROTOCOL = 1
@@ -304,6 +305,36 @@ def create_app(s: Services, token: str) -> FastAPI:
             raise NotFound("Sağlayıcı bulunamadı.")
         p.open_login()
         return {"ok": True}
+
+    @app.get("/v1/library", **v1)
+    def library():
+        return s.library.status()
+
+    @app.post("/v1/library/scan", status_code=202, **v1)
+    def library_scan():
+        s.library.refresh_soon()
+        return s.library.status()
+
+    @app.get("/v1/library/samples", **v1)
+    def library_samples(q: str = Query(default="", max_length=200), type: str = "",
+                        limit: int = Query(default=50, ge=1, le=500)):
+        return s.library.search(q, type, limit)
+
+    @app.get("/v1/library/samples/{sid}/audio", **v1)
+    def library_audio(sid: str):
+        f = s.library.file(sid)
+        if f.suffix.lower() not in SAMPLE_MEDIA:
+            raise Invalid("Tarayıcı bu biçimi çalamıyor; FL Studio'da dinle.")
+        return FileResponse(f, media_type=SAMPLE_MEDIA[f.suffix.lower()])
+
+    @app.get("/v1/library/plugins", **v1)
+    def library_plugins():
+        return [{"name": p.name, "kind": p.kind, "external": p.external, "vendor": p.vendor, "role": p.role,
+                 "source": p.source} for p in s.library.plugins()]
+
+    @app.post("/v1/runs/{rid}/kit", **v1)
+    def kit(rid: str):
+        return s.kit(rid)
 
     @app.get("/v1/usage", **v1)
     def usage():

@@ -169,6 +169,7 @@ class Gateway:
                     self.store.journal_end(key, "unknown", error="proje değişti")
                     return Outcome("needs_human", base, done, "Çalışma sırasında başka bir proje açıldı ya da proje "
                                    "farklı kaydedildi; yazma durdu. Son işlemin sonucu bilinmiyor.")
+                expected = ops.settle(state, op, expected, actual)
                 wrong = ops.mismatches(expected, actual)
                 foreign = ops.foreign_changes(state, expected, actual)
                 if error or wrong or foreign:
@@ -210,7 +211,7 @@ class Gateway:
         except Exception as e:
             return Outcome("needs_human", base, 0,
                            "İşlem başarısız oldu ve proje kendiliğinden geri alınamadı. "
-                           f"Sağlam kopya: {path}", [why, str(e)])
+                           f"{e} Sağlam kopya: {path}", [why, str(e)])
         emit("restore.completed", revision=base["number"], message="Proje işlem öncesine döndü.")
         return Outcome("restored", base, 0, "İşlem başarısız oldu; proje öncesine döndü.", [why])
 
