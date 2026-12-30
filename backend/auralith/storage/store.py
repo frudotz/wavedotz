@@ -125,12 +125,20 @@ class Store:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
+    def _relative(self, path: Path) -> str:
+        """Veri klasörüne göre yol. Microsoft Store Python'unda klasörün kendisi ve içindekiler ayrı yerlere çözülebilir."""
+        real = path.resolve()
+        for base in (self.home, self.home / "artifacts"):
+            if real.is_relative_to(base.resolve()):
+                return (base.relative_to(self.home) / real.relative_to(base.resolve())).as_posix()
+        raise ValueError("Dosya veri klasörünün dışında.")
+
     def add_artifact(self, pid: str, rid: str | None, kind: str, path: Path, rights: str = "user") -> dict:
         aid = new_id("art")
         with self.db.tx() as c:
             c.execute("INSERT INTO artifacts(id,project_id,revision_id,kind,relative_path,sha256,rights,created_at)"
                       " VALUES(?,?,?,?,?,?,?,?)",
-                      (aid, pid, rid, kind, path.resolve().relative_to(self.home.resolve()).as_posix(),
+                      (aid, pid, rid, kind, self._relative(path),
                        file_sha256(path), rights, now()))
         return self.artifact(aid)
 
@@ -160,7 +168,11 @@ class Store:
         if not r:
             raise NotFound("Dosya kaydı bulunamadı.")
         p = (self.home / r["relative_path"]).resolve()
-        if not p.is_relative_to(self.home.resolve()) or not p.is_file():
+        try:
+            self._relative(p)
+        except ValueError:
+            raise NotFound("Dosya yerinde değil.") from None
+        if not p.is_file():
             raise NotFound("Dosya yerinde değil.")
         if file_sha256(p) != r["sha256"]:
             raise NotFound("Dosya kayıttan sonra değişmiş; kullanılmadı.")
