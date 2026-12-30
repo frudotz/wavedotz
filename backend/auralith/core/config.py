@@ -61,6 +61,7 @@ class Updates(Strict):
 class Library(Strict):
     # Boşsa kurulu FL Studio'nun Data klasörü.
     sample_root: Path | None = None
+    projects_root: Path | None = None
     plugin_roles: dict[str, str] = Field(default_factory=dict, max_length=5000)  # plugin adı -> işlev düzeltmesi
 
 

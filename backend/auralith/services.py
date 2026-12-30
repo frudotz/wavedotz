@@ -15,7 +15,7 @@ from pydantic import Field
 from . import __version__, update
 from .audio import analysis, mastering, render_qa
 from .core import config as cfg
-from .core.contracts import FeedbackIn, MemoryHit, PreferenceStatus, Proposal, Strict, new_id
+from .core.contracts import FeedbackIn, MemoryHit, PreferenceScope, PreferenceStatus, Proposal, Strict, new_id
 from .core.errors import AuralithError, Conflict, Forbidden, Invalid, Unavailable
 from .daw.base import DawAdapter
 from .daw.fake import FakeDaw
@@ -26,7 +26,7 @@ from .locking import fl_writer
 from .memory.feedback import Feedback
 from .memory.importer import Entry, create_project_card, scan
 from .memory.index import Index, normalize
-from .memory import starter
+from .memory import evaluations, projects, starter
 from .memory.preferences import Preferences
 from .memory.vault import Vault
 from .orchestrator.engine import Engine
@@ -84,7 +84,9 @@ class Services:
             self.daw.find_sample = self.library.file
         self.open_folder: Callable[[str], None] = getattr(os, "startfile", lambda p: None)
         self.engine = Engine(self.store, self.gateway, self.providers, lambda: self.config, self.recall,
-                             self.library, self.learn, self.connected)
+                             self.library, self.learn, self.connected, self._command,
+                             lambda run: evaluations.evaluate(self.vault, self.store, run))
+        self.projects = projects.Projects(home / "projects.json")
         self._open_vault()
         self.last_seen = time.time()
         self.stopping = threading.Event()
@@ -106,6 +108,10 @@ class Services:
         self.provider_status()  # ilk mesajda iş dağıtımı hazır olsun
         self.library.refresh_soon()
         self._start_memory()
+        self._scan_projects()
+
+    def _scan_projects(self, wait: bool = False) -> str:
+        return self.projects.start(self.config.library.projects_root, self.vault, self.config.memory.vault_write, wait)
 
     def _start_memory(self) -> None:
         if self.config.memory.vault_write:
@@ -120,6 +126,7 @@ class Services:
     def stop(self) -> None:
         self.stopping.set()
         self.engine.close()
+        self.projects.stop()
         self.library.stop()
         self.scheduler.stop()
         if hasattr(self.daw, "close"):
@@ -142,9 +149,16 @@ class Services:
         if lib.sample_root and lib.sample_root != old.library.sample_root and not (
                 lib.sample_root.is_absolute() and lib.sample_root.is_dir()):
             raise Invalid("Ses klasörü bulunamadı; var olan bir klasörün tam yolunu yaz.")
+        if lib.projects_root and lib.projects_root != old.library.projects_root and not (
+                lib.projects_root.is_absolute() and lib.projects_root.is_dir()):
+            raise Invalid("Proje klasörü bulunamadı. Var olan bir klasörün tam yolunu yaz.")
         if any(r not in ROLES for r in lib.plugin_roles.values()):
             raise Invalid("Bilinmeyen plugin işlevi.")
         cfg.save(self.home, new)
+        rescan = (lib.projects_root, new.vault_path, new.memory) != (
+            old.library.projects_root, old.vault_path, old.memory)
+        if rescan:
+            self.projects.stop()
         self.config = new
         if hasattr(self.daw, "project_file"):
             with self.gateway.lock:
@@ -155,6 +169,8 @@ class Services:
             self.scheduler.stop()
             self._open_vault()
             self._start_memory()
+        if rescan:
+            self._scan_projects()
         if new.memory.vault_write and (new.ui.producer_name, new.vault_path) != (old.ui.producer_name, old.vault_path):
             try:
                 starter.set_name(self.vault, new.ui.producer_name.strip())
@@ -179,7 +195,7 @@ class Services:
                         for p in self.providers.values()]
 
     def recall(self, query: str) -> list[MemoryHit]:
-        """Onaylı tercihler her zaman, kalan yer arama sonucuyla. En çok 6 kısa not."""
+        """Kimlik, proje özeti, tercihler ve aramadan en fazla bir günlük."""
         try:
             self.index.reindex()  # kullanıcı notu düzenlemiş ya da erişimi kapatmış olabilir
             text = normalize(query)
@@ -212,19 +228,70 @@ class Services:
                      and p.id in taste and applies(p)][:4]
             known |= {h.note_id for h in fresh}
             me = starter.identity(self.vault)
-            return ([me] if me else []) + (confirmed + fresh + [h for h in self.index.search(query)
-                                         if h.note_id not in known and usable(h)
-                                         and h.path != starter.IDENTITY])[:10]
+            habits = projects.habits(self.vault) if self.config.library.projects_root else None
+            matches = []
+            daily = False
+            for hit in self.index.search(query):
+                if hit.path in (starter.IDENTITY, projects.HABITS) or hit.note_id in known or not usable(hit):
+                    continue
+                if hit.path.startswith("09-Evaluations/"):
+                    if daily:
+                        continue
+                    daily = True
+                if hit.path.startswith("05-Projects/") and not self.config.library.projects_root:
+                    continue
+                matches.append(hit)
+            hits = [h for h in (me, habits) if h] + (confirmed + fresh + matches)[:10]
+            for hit in hits:
+                hit.snippet = evaluations.clean(hit.snippet)
+            return hits
         except Exception:
             log.exception("hafıza okunamadı")  # hafıza olmadan da çalışılır
             return []
+
+    def _command(self, run: dict, action: str) -> str:
+        if action == "scan":
+            return self._scan_projects(wait=True)
+        last = next((r for r in self.store.runs(run["project_id"])
+                     if r["id"] != run["id"] and r["plan"] and r["end_at"]), None)
+        if action == "ask":
+            what = "Son çalışma yok."
+            if last:
+                outcome = last["summary"] or last["error"] or last["status"]
+                plan = last["plan"]["proposal"]["summary"]
+                what = "Son çalışma: " + " ".join(evaluations.clean(f"{plan} · {outcome}").split())[:220]
+            return f"{what}\nNeyi beğendin, neyi değiştirelim? “Geri bildirim: …” yaz."
+        if not self.config.memory.vault_write:
+            return "Obsidian'a yazma kapalı."
+        said = evaluations.clean(run["prompt"].partition(":")[2].strip())
+        if not said:
+            return "Geri bildirim: … şeklinde yorumunu yaz."
+        if last and last["result_revision_id"]:
+            fid = self.feedbacks.record(FeedbackIn(revision_id=last["result_revision_id"], decision="revise",
+                                                   comment=said[:10000]))
+            self.feedbacks.curate(fid)
+        else:
+            self.preferences.propose(f"Gözlem: {said}"[:2000], PreferenceScope(), [run["id"]])
+        if last:
+            self._comment(last, said)
+        message = "Yorumunu aday tercih olarak kaydettim."
+        self.store.emit(run["id"], "memory.learned", message=message)
+        return message
+
+    def _comment(self, last: dict, said: str) -> None:
+        try:
+            evaluations.comment(self.vault, last, said)
+        except Exception:
+            log.exception("Değerlendirme yorumu yazılamadı")
 
     def learn(self, last: dict, verdict: str, said: str) -> str | None:
         """Sohbetteki beğeni ya da itirazı, neyle ilgili olduğuyla birlikte Obsidian'a aday tercih olarak yazar."""
         if not self.config.memory.vault_write or not last["result_revision_id"]:
             return None
         try:
-            what = " ".join(last["plan"]["proposal"]["summary"].split())[:300]
+            said = evaluations.clean(said)
+            self._comment(last, said)
+            what = " ".join(evaluations.clean(last["plan"]["proposal"]["summary"]).split())[:300]
             files = [o["file"] for o in last["plan"]["proposal"]["operations"] if o.get("file")]
             sounds = f" (sesler: {', '.join(files)[:250]})" if files else ""  # sonraki ses seçimini etkiler
             fid = self.feedbacks.record(FeedbackIn(
@@ -239,10 +306,17 @@ class Services:
             return None
 
     def feedback(self, f: FeedbackIn) -> dict:
+        f = f.model_copy(update={"comment": evaluations.clean(f.comment)})
         fid = self.feedbacks.record(f)
         candidate = self.feedbacks.curate(fid)
         if candidate:
             candidate = self.preferences.validate(candidate.id)
+        if self.config.memory.vault_write and f.decision != "skip":
+            pid = self.store.revision(f.revision_id)["project_id"]
+            last = next((r for r in self.store.runs(pid) if r["result_revision_id"] == f.revision_id and r["end_at"]), None)
+            if last:
+                verdict = {"approve": "Beğendi", "revise": "Düzeltme istedi", "reject": "Reddetti"}[f.decision]
+                self._comment(last, f"{verdict} · {f.comment}")
         saved = None
         if f.decision == "approve":
             pid = self.store.revision(f.revision_id)["project_id"]
