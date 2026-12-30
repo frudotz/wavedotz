@@ -212,6 +212,13 @@ def test_notes_reach_each_channel_of_the_pattern(fl):
     assert [b.notes[(1, c)][0]["midi"] for c in (0, 1)] == [40, 50]
 
 
+def test_slide_note_is_written_and_read_back(fl):
+    b, gw, _ = fl
+    base = {"pitch": 60, "start_beat": 0, "length_beat": 2, "velocity": .8}
+    out = execute(gw, {**NOTES, "notes": [base, {**base, "pitch": 72, "start_beat": 1, "length_beat": .5, "slide": True}]})
+    assert out.status == "applied" and [n["slide"] for n in b.notes[(1, 0)]] == [False, True]
+
+
 def test_piano_roll_that_stays_open_blocks_note_writes(fl):
     b, gw, _ = fl
     b.roll_open = b.stuck = True
