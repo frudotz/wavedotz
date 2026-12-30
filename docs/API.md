@@ -41,7 +41,7 @@
 | GET /v1/update | | `{current, latest, available, checked_at, unsupported, result:{ok,tag,message,at}\|null}`; `unsupported` doluysa neden kurulamadığı |
 | POST /v1/update/check | `{}` | GitHub etiketlerini şimdi sorar, aynı yanıt |
 | POST /v1/update/install | `{confirm:true}` | `{installing, backup}` (202). Servis kapanır, güncellenir, panel yeni sekmede açılır |
-| GET /v1/library | | `{sample_root, default_root, exists, scanning, count, truncated, types:{tür:adet}, type_labels:{tür:ad}, plugins, external_plugins, role_labels:{işlev:ad}}`; `sample_root` etkin klasör |
+| GET /v1/library | | `{projects:{scanning,message}, sample_root, default_root, exists, scanning, count, truncated, types:{tür:adet}, type_labels:{tür:ad}, plugins, external_plugins, role_labels:{işlev:ad}}`; `sample_root` etkin klasör |
 | POST /v1/library/scan | `{}` | Klasörü ve plugin kayıtlarını yeniden okur, aynı yanıt (202). `scanning` bitene kadar yokla |
 | GET /v1/library/samples?q=&type=&limit= | | `[{id, name, folder, type, bpm, playable}]`; `playable:false` tarayıcıda çalmaz |
 | GET /v1/library/samples/{id}/audio | | Ses dosyası (fetch + blob) |
@@ -64,16 +64,27 @@ Config.ui = {producer_name:str, theme:"mor"|"mavi"|"kirmizi"|"yesil"|"sari"|"kon
 
 `Config.ui`: `producer_name` (en çok 60 karakter; boşsa panel ilk açılışta sorar, değişince `00-Identity/Produktor.md` güncellenir), `theme` (varsayılan `"mor"`), `open_with_fl` (varsayılan `true`; FL Studio açılınca sohbet balonunun gelmesi).
 
+Config.library.projects_root isteğe bağlı, var olan bir klasörün tam yoludur. Varsayılan `null` taramayı kapatır. Klasör kaydında ve açılışta `memory.vault_write` açıksa arka planda taranır. `GET /v1/library` yanıtında `projects.scanning` ve `projects.message` proje taramasına aittir.
+
+`POST /v1/runs` üzerinden model çağrısı harcamayan komutlar
+
+- `projelerimi tara` taramayı başlatır veya süren taramanın durumunu verir.
+- `feedback: …` ve `geri bildirim: …` yorumu aday tercih olarak saklar. Revizyon gerekmez.
+- `değerlendir` ve `feedback` son planlı çalışmayı hatırlatıp yorum ister.
+
+Açık proje bilgisi yoksa bu komutlar yerel Hafıza projesine kaydedilir. Obsidian yazımı açıksa çalışmaların sonucu `09-Evaluations/YYYY-AA-GG.md` dosyasına eklenir. Sadece soru ve yanıt içeren çalışmalar atlanır. Model belleğine en fazla bir günlük ve etkin projelerin okunabilir `05-Projects/Aliskanliklar.md` özeti girer.
+
 Run durumları: `queued, running, awaiting_approval, awaiting_human, done, failed, cancelled`.
 
 Olay tipleri: `run.started, task.started, task.completed, plan.ready, approval.requested, approval.resolved,
 checkpoint.created, operation.applied, operation.failed, verify.completed, render.ready, analysis.ready,
-restore.completed, project.saved, file.ready, audio.capture, beat.heard, playback.waiting, memory.learned, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
+restore.completed, project.saved, project.undone, file.ready, audio.capture, audio.heard, beat.heard, playback.waiting, memory.learned, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
 `operation.applied`: `op, target, before, after`. `operation.failed`: `op, target, message`. `plan.ready`: `plan_id, risk`.
 Ölçüm sorunları `analysis.metrics.problems` içindedir.
 `file.ready`: diziliş (`arrange_patterns`) onaylandı; proje yedeklenip kaydedildi, dosyası değiştiriliyor ve FL aynı projeyle yeniden açılıyor. Sonuç geri okunur, yeni revizyon açılır. `arrange_patterns.keep=true` mevcut klipleri korur, yalnız ekler.
 `audio.capture`: model şarkıyı duymak istedi (`Proposal.listen`); kayıt, ölçüm ve izin varsa dinleme aynı çalışmada, en çok bir kez yapılır. Kayıtta `metrics.kayıt` ve `metrics.dinleme` bulunur, seviye eşitlidir.
 `playback.waiting`: plan kanal ekliyor ama FL çalıyor (haber verilip durdurulur) ya da bir menüsü açık; engel kalkınca kendiliğinden uygulanır (en çok 10 dk beklenir).
+`audio.heard` ve `beat.heard` olaylarının `comment` alanı dinleme yorumudur. `project.undone` geri alma sonucunu bildirir.
 `beat.heard`: sesi etkileyen değişikliğin eski ve yeni hâli karşılaştırmalı dinletildi (`ok`); uymuyorsa aynı çalışmada en çok 2 kez düzeltilir, karar zevke bağlıysa ya da hâlâ uymuyorsa kullanıcıya sorulur. Yazılan pattern ya da modelin o çalışmada dinlediği yer kullanılır; ikisi de yoksa dinletilmez. Düzeltme yalnız o çalışmanın yazdığı yerlere dokunuyorsa yeniden onay sorulmaz.
 `audition`: model, eklemeden önce kütüphaneden en çok 12 sesi duymak istedi. İzin varsa adsız kopyaları dinleyiciye gider (çalışma başına bir kez), yorumlar veri klasöründeki `sounds.json` içinde kalır; aynı ses yeniden gönderilmez.
 `data.message` varsa kullanıcıya gösterilecek kısa Türkçe metindir. `task.*` olaylarında `data.role`, `data.provider`.

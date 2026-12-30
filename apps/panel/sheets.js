@@ -1800,6 +1800,7 @@ export function createSettingsController({
   let libraryInfo = null;
   let libraryPlugins = [];
   let sampleRootInput = "";
+  let projectsRootInput = "";
   let librarySaving = false;
   let libraryScanBusy = false;
   let libraryError = "";
@@ -1834,7 +1835,7 @@ export function createSettingsController({
 
   function scheduleLibraryPoll() {
     stopLibraryPoll();
-    if (!sheetOpen || !libraryInfo?.scanning) return;
+    if (!sheetOpen || !(libraryInfo?.scanning || libraryInfo?.projects?.scanning)) return;
     libraryPollTimer = setTimeout(async () => {
       libraryPollTimer = null;
       if (!sheetOpen) return;
@@ -1843,12 +1844,12 @@ export function createSettingsController({
         if (!sheetOpen) return;
         const changed = JSON.stringify(info) !== JSON.stringify(libraryInfo);
         libraryInfo = info;
-        if (!info?.scanning) {
+        if (!info?.scanning && !info?.projects?.scanning) {
           const plugs = await api.listLibraryPlugins().catch(() => null);
           if (sheetOpen && Array.isArray(plugs)) libraryPlugins = plugs;
         }
         if (changed) renderKeepingFocus();
-        if (sheetOpen && libraryInfo?.scanning) {
+        if (sheetOpen && (libraryInfo?.scanning || libraryInfo?.projects?.scanning)) {
           scheduleLibraryPoll();
         }
       } catch (err) {
@@ -1933,13 +1934,15 @@ export function createSettingsController({
       const trimmed = sampleRootInput.trim();
       const updated = await saveLibraryConfig((lib) => {
         lib.sample_root = trimmed ? trimmed : null;
+        lib.projects_root = projectsRootInput.trim() || null;
       });
       sampleRootInput = updated.library?.sample_root ?? "";
+      projectsRootInput = updated.library?.projects_root ?? "";
       libraryInfo = await api.getLibrary().catch(() => libraryInfo);
-      libraryNotice = "Ses kütüphanesi klasörü kaydedildi.";
-      if (libraryInfo?.scanning) scheduleLibraryPoll();
+      libraryNotice = "Klasörler kaydedildi.";
+      if (libraryInfo?.scanning || libraryInfo?.projects?.scanning) scheduleLibraryPoll();
     } catch (err) {
-      libraryError = err.message || "Ses kütüphanesi klasörü kaydedilemedi.";
+      libraryError = err.message || "Klasörler kaydedilemedi.";
     } finally {
       librarySaving = false;
       render();
@@ -2123,6 +2126,7 @@ export function createSettingsController({
       rawConfig = cfg;
       resetDraft(cfg);
       sampleRootInput = cfg?.library?.sample_root ?? "";
+      projectsRootInput = cfg?.library?.projects_root ?? "";
       usage = Array.isArray(usageList) ? usageList : [];
       if (upd) {
         updateInfo = upd;
@@ -2135,7 +2139,7 @@ export function createSettingsController({
     } finally {
       loading = false;
       render();
-      if (sheetOpen && libraryInfo?.scanning) {
+      if (sheetOpen && (libraryInfo?.scanning || libraryInfo?.projects?.scanning)) {
         scheduleLibraryPoll();
       }
     }
@@ -2667,7 +2671,21 @@ export function createSettingsController({
         { disabled: librarySaving || libraryScanBusy || Boolean(info?.scanning) },
       ),
     );
-    rootForm.append(pathWrap, actions);
+    const projectsWrap = el("label", "field-col");
+    const projectsIn = el("input", "field-input");
+    projectsIn.type = "text";
+    projectsIn.placeholder = "FLP klasörünün tam yolu (boşsa kapalı)";
+    projectsIn.value = projectsRootInput;
+    projectsIn.disabled = librarySaving || libraryScanBusy;
+    projectsIn.addEventListener("input", () => {
+      projectsRootInput = projectsIn.value;
+    });
+    projectsWrap.append(
+      el("span", "field-label", "Projeler konumu"),
+      projectsIn,
+      el("span", "dim small", info?.projects?.message || "Tarama kapalı."),
+    );
+    rootForm.append(pathWrap, projectsWrap, actions);
     card.append(rootForm);
 
     if (libraryNotice) {
@@ -3040,6 +3058,7 @@ export function createSettingsController({
       rawConfig = cfg;
       resetDraft(cfg);
       sampleRootInput = cfg?.library?.sample_root ?? "";
+      projectsRootInput = cfg?.library?.projects_root ?? "";
     },
     setUpdateInfo: (info) => {
       updateInfo = info;
