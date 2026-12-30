@@ -48,3 +48,13 @@ Her özellik sohbet mesajıyla kullanılır; ayrı özellik menüleri ya da dü�
 **Kendi işini dinleme.** Dinleme izni açıksa Auralith değişiklikten önceki ve sonraki hâli kısa süre çalıp karşılaştırmalı dinletir; uymuyorsa düzeltir, karar zevkine kalmışsa sana sorar. Kanal eklemek ya da dinlemek için çalan şarkıyı haber verip durdurur.
 
 **Gizlilik.** İsteğin, proje özeti (kanal, mixer, pattern adları; kayıtlı dosyadaki notalar ve Playlist düzeni), kurulu plugin adları, takılı pluginlerin ayarları, kütüphanenden seçilmiş ses dosyası adları, son yerel ölçümler, `00-Identity/Produktor.md` ve ilgili hafıza notları seçtiğin (dağıtım açıksa girişi yapılmış her) model sağlayıcısına gider. Kısa ses kaydı (`privacy.cloud_audio`) varsayılan olarak gönderilmez; yalnız **Ayarlar > Gizlilik ve izinli klasörler** altından izin verirsen ve dinleme yapılırsa seçili dinleyici yapay zekâya gider; seçim için dinletilen kütüphane sesleri (her biri en çok 5 MB) de bu izne bağlıdır. Tam WAV dosyaların ve `.flp` projelerin gönderilmez.
+
+## Eski projelerden öğrenme ve değerlendirme
+
+**Ayarlar → Ses kütüphanesi → Projeler konumu** alanına eski FLP’lerinin bulunduğu klasörün tam yolunu yazıp **Kaydet**’e bas. Boş bırakıp kaydetmek taramayı kapatır. Obsidian’a yazma açıkken tarama kayıt sırasında ve açılışta başlar. Sohbete **projelerimi tara** yazarak yenileyebilirsin. Uzun taramaların ilerlemesini aynı alanın altında görebilirsin.
+
+Auralith FL Studio’yu açmadan en yeni 2.000 yerel FLP’yi okur. Backup klasörlerini, bağlantıları, yalnızca buluttaki dosyaları ve 100 MB üstünü atlar. Kaynağı değiştirmez. Her projenin Obsidian’daki **05-Projects** notuna **Yorumun** bölümünden görüşünü ekleyebilirsin. Düzenlediğin not korunur, sildiğin not yeniden oluşturulmaz.
+
+**değerlendir** veya **feedback** son çalışmayı hatırlatır. **Geri bildirim: Kick biraz daha yumuşak olsun** ya da **feedback: Bası böyle seviyorum** yazarsan son değişiklik olmasa da yorumun aday tercih olur. Çalışma sonuçları, dinleme yorumları ve sonraki görüşlerin **09-Evaluations** altında gün gün birikir. Sadece soru ve yanıttan oluşan sohbetler günlüğe girmez.
+
+**Gizlilik.** Model her istekte Aliskanliklar.md özetini, sık kullanılan ses adlarını ve ilgili notlardan kısa alıntıları görebilir. FLP dosyaları ve tam dosya yolları gönderilmez. Bu özellik modelin bağlamını kişiselleştirir. Özeti devre dışı bırakmak için Obsidian’da o notun özelliklerinde ai_access değerini false yap veya notu sil. Tekil proje ve günlük notlarının erişimini de ayrı ayrı kapatabilirsin.

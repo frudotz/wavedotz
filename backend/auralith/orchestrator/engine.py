@@ -21,6 +21,7 @@ from ..daw.base import DawBusy
 from ..daw.gateway import Gateway
 from ..library import ears
 from ..library.catalog import Catalog
+from ..memory.evaluations import clean as _names
 from ..providers.base import Provider, ProviderBusy, ProviderCancelled, ProviderError
 from ..storage.store import Store
 from . import prompts, routing
@@ -41,9 +42,13 @@ class BudgetExceeded(Exception):
     pass
 
 
-def _names(text: str) -> str:
-    """Modele tam dosya yolu değil yalnız dosya adı gider; yol Windows kullanıcı adını içerebilir."""
-    return re.sub(r"(?:[A-Za-z]:|\\\\)[\\/][^\n]*[\\/]", "", text)
+def _command(prompt: str) -> str:
+    text = " ".join(prompt.strip().lower().replace("i\u0307", "i").split())
+    if text == "projelerimi tara":
+        return "scan"
+    if text in {"feedback", "değerlendir", "geri bildirim"}:
+        return "ask"
+    return "comment" if re.match(r"^(feedback|geri bildirim)\s*:", text) else ""
 
 
 def _places(plan: Plan) -> dict[str, set[int]]:
@@ -69,10 +74,13 @@ class Engine:
                  config: Callable[[], Config], memory: Callable[[str], list[MemoryHit]] = lambda q: [],
                  library: Catalog | None = None,
                  learn: Callable[[dict, str, str], str | None] = lambda last, verdict, said: None,
-                 connected: Callable[[], list[str]] = lambda: []):
+                 connected: Callable[[], list[str]] = lambda: [],
+                 command: Callable[[dict, str], str] | None = None,
+                 evaluate: Callable[[dict], None] | None = None):
         self.store, self.gateway, self.providers = store, gateway, providers
         self.config, self.memory, self.library, self.learn = config, memory, library, learn
         self.connected = connected
+        self.command, self.evaluate = command, evaluate
         self.before: dict[str, tuple] = {}  # çalışma -> (yer, ses, hız): değişiklikten önceki hâl
         self.cancels: dict[str, threading.Event] = {}  # çalışma bitene kadar aynı nesne
         self.lock = threading.RLock()  # durum geçişi ile iptal kararı birlikte
@@ -84,9 +92,14 @@ class Engine:
         cfg = self.config()
         if req.provider and req.provider not in self.providers:
             raise Invalid("Bilinmeyen sağlayıcı.")
-        if req.mode == Mode.AUTONOMOUS and not self.gateway.autonomous_allowed():
+        local = self.command and _command(req.prompt)
+        if not local and req.mode == Mode.AUTONOMOUS and not self.gateway.autonomous_allowed():
             raise Forbidden("Otonom mod kapalı: bu FL bağlantısında render ya da geri dönüş doğrulanmadı.")
-        project, manual = self.gateway.sync()
+        if local:
+            pid = req.project_id or self.gateway.last_project or self.store.project_for("memory", "Hafıza")
+            project, manual = self.store.project(pid), False
+        else:
+            project, manual = self.gateway.sync()
         if req.project_id and req.project_id != project["id"]:
             raise Conflict("FL Studio'da başka bir proje açık.")
         with self.lock:  # güncelleme ve iptal, kaydı yarım görmesin
@@ -116,6 +129,7 @@ class Engine:
             self.store.emit(run_id, "approval.resolved", decision=decision)
             if not approved:
                 self.store.emit(run_id, "run.cancelled", message="Plan reddedildi; projede değişiklik yapılmadı.")
+                self._evaluate(run_id)
                 self._forget(run_id)
             else:
                 self.cancels.setdefault(run_id, threading.Event())
@@ -129,6 +143,7 @@ class Engine:
             waiting = self.store.move_run(run_id, {S.AWAITING_APPROVAL}, S.CANCELLED)
             if waiting:
                 self.store.emit(run_id, "run.cancelled", message="Durduruldu; projede değişiklik yapılmadı.")
+                self._evaluate(run_id)
                 self._forget(run_id)
             elif run_id in self.cancels:
                 self.cancels[run_id].set()
@@ -165,6 +180,13 @@ class Engine:
         self.cancels.pop(run_id, None)
         self.before.pop(run_id, None)
 
+    def _evaluate(self, run_id: str) -> None:
+        if self.evaluate and self.config().memory.vault_write:
+            try:
+                self.evaluate(self.store.run(run_id))
+            except Exception:
+                log.exception("Değerlendirme yazılamadı")
+
     def _finish(self, run_id: str, status: RunStatus, message: str) -> None:
         failed = status == S.FAILED
         text = {"error": message} if failed else {"summary": message}
@@ -172,6 +194,7 @@ class Engine:
             if self.store.move_run(run_id, ACTIVE, status, **text):
                 kind = {S.FAILED: "run.failed", S.CANCELLED: "run.cancelled"}.get(status, "run.completed")
                 self.store.emit(run_id, kind, message=message, status=status)
+                self._evaluate(run_id)
 
     # --- düşünme -----------------------------------------------------------
     def _complete(self, run: dict, role, reason: str, prompt: str, memory_ids: list[str], deadline: float) -> str:
@@ -217,8 +240,8 @@ class Engine:
         raise last or ProviderError("Kullanılabilir model yok.")
 
     def _history(self, run: dict) -> list[dict]:
-        rows = [r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]][:4]
-        return [{"istek": r["prompt"][:500],
+        rows = [r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"] and not _command(r["prompt"])][:4]
+        return [{"istek": _names(r["prompt"])[:500],
                  "öneri": _names(r["plan"]["proposal"]["summary"])[:400] if r["plan"] else "",
                  # hata metinleri yerel dosya yolu içerebilir; modele yalnız sonuç türü gider
                  "sonuç": _names(r["summary"])[:400] if r["status"] == S.DONE else OUTCOME.get(r["status"], "")}
@@ -226,7 +249,8 @@ class Engine:
 
     def _last_applied(self, run: dict) -> dict | None:
         """Yorum ancak bir önceki çalışma projeyi değiştirdiyse o değişikliğe aittir."""
-        last = next((r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]), None)
+        last = next((r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]
+                     and _command(r["prompt"]) != "ask"), None)
         done = last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"] \
             and not ops.file_plan(Plan.model_validate(last["plan"]).proposal)
         return last if done else None
@@ -239,6 +263,8 @@ class Engine:
             return
         if self.cancels[rid].is_set():
             raise ProviderCancelled("Durduruldu.")
+        if self.command and (action := _command(run["prompt"])):
+            return self._finish(rid, S.DONE, self.command(run, action))
         unresolved = "" if touched else feedback  # yalnız sorunlu render sonrası dolu gelir
         deadline = deadline or time.monotonic() + budget["max_seconds"]
         req = RunRequest(prompt=run["prompt"], mode=run["mode"], scope=Scope(**run["scope"]))
@@ -246,8 +272,8 @@ class Engine:
         hits = self.memory(req.prompt)
         if metrics is None:
             metrics = self._last_metrics(run["project_id"])
-        library = self.library.prompt(
-            req.prompt, role, rid, liked="\n".join(h.snippet for h in hits if "beğendi" in h.snippet)) if self.library else {}
+        liked = "\n".join(h.snippet for h in hits if h.kind == "habits" or "beğendi" in h.snippet)
+        library = self.library.prompt(req.prompt, role, rid, liked=liked) if self.library else {}
         layout = self.gateway.layout() if role == Role.PRODUCER else None
         params = self.gateway.plugin_state()
         reviewed, asked, refused = False, [], None
@@ -309,7 +335,9 @@ class Engine:
             if not judged:
                 return self._finish(rid, S.DONE, "Geri alınacak bir değişiklik bulamadım.")
             try:
-                return self._finish(rid, S.DONE, self.gateway.undo(run["project_id"], judged["base_revision"]))
+                result = self.gateway.undo(run["project_id"], judged["base_revision"])
+                self.store.emit(rid, "project.undone", message=result)
+                return self._finish(rid, S.DONE, result)
             except AuralithError as e:
                 return self._finish(rid, S.AWAITING_HUMAN, str(e))
         if judged and plan.proposal.verdict == "liked" and req.mode != Mode.READ_ONLY:
@@ -441,7 +469,7 @@ class Engine:
         verdict, _, why = said.partition("\n")
         good, ask = "GEÇER" in verdict, "SOR" in verdict
         fix = not good and not ask and rounds < SELF_CHECKS
-        self.store.emit(rid, "beat.heard", ok=good, message="Yeni hâlini dinledim, " + (
+        self.store.emit(rid, "beat.heard", ok=good, comment=_names(why.strip() or verdict), message="Yeni hâlini dinledim, " + (
             "yerinde." if good else "düzeltiyorum." if fix else "sana soruyorum."))
         if good:
             return False
@@ -551,6 +579,7 @@ class Engine:
         art = self.register(project["id"], project["active_revision_id"], path,
                             extra={"kayıt": {"başlangıç_ölçüsü": at, "saniye": want.seconds, "not": note}})
         out = {**art["analysis"]["metrics"], "dinleme": self._listen(run, x, sr, deadline)}
+        self.store.emit(rid, "audio.heard", comment=_names(out["dinleme"]))
         self.store.add_analysis(art["id"], analysis.ALGORITHM_VERSION, out)
         return out, ""
 
