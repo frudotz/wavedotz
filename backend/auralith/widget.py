@@ -191,7 +191,7 @@ class Widget:
         elif self._alive():
             self._show()
         elif not (self.service and self.service.poll() is None):
-            self.panel, self.shown = None, True
+            self.panel, self.shown, self.opened = None, True, time.monotonic()
             url = f"http://127.0.0.1:{int(self.link['port'])}/#t={self.link['token']}"
             self.service = subprocess.Popen([
                 str(browser()), f"--app={url}", f"--user-data-dir={self.home / 'panel-profili'}", "--no-first-run",
@@ -200,7 +200,9 @@ class Widget:
                 stderr=subprocess.DEVNULL)
 
     def _alive(self) -> bool:
-        return bool(self.panel and self.w.u.IsWindow(self.panel))
+        """Windows pencere numaralarını yeniden kullanır; hâlâ bizim tarayıcımızın mı diye bakılır."""
+        return bool(self.panel and self.service and self.w.u.IsWindow(self.panel)
+                    and self.w.pid(self.panel) == self.service.pid)
 
     def _show(self, first: bool = False) -> None:
         x, y = self.root.winfo_x(), self.root.winfo_y()
@@ -232,6 +234,8 @@ class Widget:
             self.panel = self.w.window_of(self.service.pid)
             if self.panel:
                 self._show(first=True)
+            elif self.service.poll() is not None or time.monotonic() - self.opened > 30:
+                self._drop()  # tarayıcı açılamadı; sonraki tıklama yeniden denesin
         elif self.panel and not self._alive():  # kullanıcı pencereyi X ile kapattı
             self.panel, self.shown = None, False
         if self._asked() != self.asked:
@@ -263,7 +267,15 @@ class Widget:
             if not front and not self.w.topmost(fg):  # hep üstte duran pencerenin arkası da üst katmandır
                 self.w.order(self.panel, fg)  # öndeki programın arkasına
 
+    def _drop(self) -> None:
+        """Penceresi hiç çıkmamış tarayıcıyı bırakır."""
+        if self.service and self.service.poll() is None:
+            self.service.terminate()
+        self.service, self.panel, self.shown = None, None, False
+
     def close(self) -> None:
+        if self.shown and not self.panel:
+            self._drop()
         if self._alive():
             self.w.u.PostMessageW(self.panel, 0x10, 0, 0)  # WM_CLOSE
         self.root.destroy()

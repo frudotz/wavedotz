@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import logging
 import threading
@@ -9,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
@@ -17,7 +18,7 @@ from .. import __version__
 from ..audio import ab, mastering
 from ..core.config import Config
 from ..core.contracts import TERMINAL, FeedbackIn, RunRequest, Strict
-from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, NotFound
+from ..core.errors import AuralithError, ConfigChanged, Conflict, Forbidden, Invalid, NotFound
 from ..library.samples import MEDIA as SAMPLE_MEDIA
 from ..services import CardIn, Services
 
@@ -67,6 +68,10 @@ def fail(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status)
 
 
+def config_tag(c: Config) -> str:
+    return '"' + hashlib.sha256(c.model_dump_json().encode()).hexdigest()[:20] + '"'
+
+
 def create_app(s: Services, token: str) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -77,6 +82,7 @@ def create_app(s: Services, token: str) -> FastAPI:
     app = FastAPI(title="Auralith", version=__version__, docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
     closing = threading.Event()
+    config_lock = threading.Lock()
     app.state.closing = closing
 
     @app.middleware("http")
@@ -274,15 +280,21 @@ def create_app(s: Services, token: str) -> FastAPI:
         return s.preferences.review(pid, b.decision)
 
     @app.get("/v1/config", **v1)
-    def get_config():
-        return s.config
+    def get_config(response: Response):
+        config = s.config
+        response.headers["ETag"] = config_tag(config)
+        return config
 
     @app.put("/v1/config", **v1)
-    def put_config(c: Config):
-        if s.store.active_run():
-            raise Conflict("Çalışma sürerken ayar değişmez; önce durdur ya da bitmesini bekle.")
-        s.set_config(c)
-        return s.config
+    def put_config(c: Config, response: Response, if_match: str | None = Header(default=None)):
+        with config_lock:
+            if s.store.active_run():
+                raise Conflict("Çalışma sürerken ayar değişmez; önce durdur ya da bitmesini bekle.")
+            if if_match and if_match != config_tag(s.config):
+                raise ConfigChanged("Ayarlar başka bir pencerede değişti. Yenile ve değişikliğini yeniden yap.")
+            s.set_config(c)
+            response.headers["ETag"] = config_tag(s.config)
+            return s.config
 
     @app.get("/v1/update", **v1)
     def update_status():

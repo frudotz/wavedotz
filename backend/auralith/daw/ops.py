@@ -1,6 +1,7 @@
 """İşlemlerin DAW'dan bağımsız anlamı: beklenen sonuç, kapsam, risk ve fark."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..core.contracts import (REQUIRED_CAPABILITY, Capability, Mode, Operation, PatternState, Proposal, Risk, Scope,
@@ -69,6 +70,12 @@ def simulate(snap: Snapshot, op: Operation) -> tuple[Snapshot, dict[str, Any]]:
     return s, {"op": op.type, "target": target, "before": before, "after": after}
 
 
+def same_plugin(asked: str, shown: str) -> bool:
+    """FL adı üreticiyle ya da onsuz gösterebilir: "Pro-Q 3" = "FabFilter Pro-Q 3"."""
+    a, b = (set(re.findall(r"[^\W_]+", n.casefold())) for n in (asked, shown))
+    return bool(a and b) and (a <= b or b <= a)
+
+
 def settle(state: Snapshot, op: Operation, expected: Snapshot, actual: Snapshot, loaded: str | None) -> Snapshot:
     """FL, efekti kendi adıyla ve ilk boş yuvada gösterir. Eskiler sırasıyla duruyor ve araya yalnız
     FL'nin yüklediğini bildirdiği efekt girdiyse okunan geçerlidir."""
@@ -76,7 +83,9 @@ def settle(state: Snapshot, op: Operation, expected: Snapshot, actual: Snapshot,
         row = lambda s: next((m for m in s.mixer if m.index == op.track), None)
         old, want, got = row(state), row(expected), row(actual)
         new = got.plugins if got else []
-        if any(n == (loaded or op.plugin) and new[:i] + new[i + 1:] == old.plugins for i, n in enumerate(new)):
+        name = loaded or op.plugin
+        want.plugins = [*old.plugins, name]
+        if any(n == name and new[:i] + new[i + 1:] == old.plugins for i, n in enumerate(new)):
             want.plugins = list(new)
     return expected
 

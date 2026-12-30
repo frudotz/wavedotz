@@ -42,10 +42,10 @@ def gw(tmp_path):
     if held is None:
         pytest.fail("Önce çalışan Auralith'i kapat")
     flp = os.environ.get("AURALITH_TEST_FLP")  # FL yeni kaydedilen projeyi listesine kapanınca yazar
-    daw = FlMcpDaw(Path(flp) if flp else None)
-    daw.held = held
-    store = None
+    daw = store = None
     try:
+        daw = FlMcpDaw(Path(flp) if flp else None)
+        daw.held = held
         if not daw.connected():
             pytest.fail("FL Studio köprüsüne bağlanılamadı")
         snap = daw.snapshot()
@@ -59,7 +59,7 @@ def gw(tmp_path):
     finally:
         if store:
             store.db.close()
-        daw.close()
+        daw.close() if daw else held.close()
 
 
 def execute(gw, operations):
