@@ -344,6 +344,9 @@ class FlMcpDaw:
                 raise DawError(f"Tanınmayan işlem: {op.type}")
         return None
 
+    def playing(self) -> bool:
+        return bool(self._call("transport.status").get("is_playing"))
+
     def stage(self, operations: list[Operation]) -> None:
         """Yazma başlamadan kanal eklemenin mümkün olduğunu doğrular."""
         new = [op for op in operations if op.type in ("add_sample_channel", "load_instrument")]

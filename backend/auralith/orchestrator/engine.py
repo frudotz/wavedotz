@@ -28,6 +28,7 @@ S = RunStatus
 OUTCOME = {S.FAILED: "başarısız oldu", S.CANCELLED: "kullanıcı durdurdu ya da reddetti",
            S.AWAITING_HUMAN: "yarım kaldı, kullanıcı bakacak"}
 LISTEN_SECONDS = 30
+PLAYBACK_WAIT = 600
 ACTIVE = {S.QUEUED, S.RUNNING, S.AWAITING_APPROVAL}
 
 
@@ -322,9 +323,25 @@ class Engine:
         except (ProviderError, ValueError, BudgetExceeded) as e:
             return [], [f"alınamadı ({e})"]
 
+    def _until_stopped(self, run: dict, plan: Plan) -> bool:
+        """Kullanıcı şarkıyı çalıyorsa durmasını bekler; bu bekleme çalışmanın süresinden yenmez."""
+        if not self.gateway.busy_playing(plan):
+            return not self.cancels[run["id"]].is_set()
+        self.store.emit(run["id"], "playback.waiting", message="FL Studio çalıyor. Durdurduğunda değişikliği uygulayacağım.")
+        end, quiet = time.monotonic() + PLAYBACK_WAIT, 0
+        while quiet < 2 and time.monotonic() < end:  # iki sakin yoklama: kısa duraklamada araya girme
+            if self.cancels[run["id"]].wait(self.retry_wait):
+                return False
+            quiet = 0 if self.gateway.busy_playing(plan) else quiet + 1
+        return quiet >= 2
+
     # --- uygulama ----------------------------------------------------------
     def _apply(self, run: dict, plan: Plan, approved: bool) -> None:
         rid, mode, cancel = run["id"], Mode(run["mode"]), self.cancels[run["id"]]
+        if not self._until_stopped(run, plan):
+            return self._finish(rid, S.CANCELLED if cancel.is_set() else S.FAILED,
+                                "Durduruldu; projede değişiklik yapılmadı." if cancel.is_set() else
+                                "Şarkı uzun süre durmadı; projede değişiklik yapılmadı. Durdurunca isteğini yeniden yaz.")
         deadline = time.monotonic() + (
             run["budget"]["max_seconds"] if run["seconds_left"] is None else run["seconds_left"])
 
