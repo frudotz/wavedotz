@@ -37,7 +37,7 @@ from ..library import fl_paths
 from ..library.plugins import vendor_of
 from ..library.stock_params import STOCK_PARAMS
 from . import browser, flp_file, ops
-from .base import DawDisconnected, DawError
+from .base import DawDisconnected, DawError, DawRefused
 
 OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
 SAMPLER = Path("Data/Patches/Plugin database/Generators/Sampler/Sampler.fst")
@@ -160,6 +160,12 @@ def nearby_projects(name: str) -> list[Path]:
             except OSError:
                 continue
     return list(hits.values())
+
+
+def _amount(text: str) -> tuple[float, str] | None:
+    """'2.5 kHz' -> (2500, 'hz'); sayı yoksa None."""
+    m = re.fullmatch(r"\s*([-+]?\d+(?:[.,]\d+)?)\s*(k?)\s*([a-z%]*)\s*", text.replace("−", "-"), re.I)
+    return (float(m[1].replace(",", ".")) * (1000 if m[2] else 1), m[3].casefold()) if m else None
 
 
 def _digest(notes: list[dict]) -> str:
@@ -551,6 +557,33 @@ class FlMcpDaw:
                     out[n] = str(self._call("plugins.getParam", index=index, slot=slot, param=pid).get("value_string") or "")
         return out
 
+    def _seek(self, at: dict, target: str) -> dict | None:
+        """Bir ucunda "Off" gibi yazı olan ayarda sayısal değeri arar; yazılı uç, sayıların altında ya da üstünde kalır."""
+        want, last = _amount(target), None
+        if want is None:
+            return None
+
+        def read(v: float) -> tuple[float | None, dict]:
+            r = self._call("plugins.setParam", value=v, **at)
+            got = _amount(str(r.get("value_string") or ""))
+            return (got[0] if got and got[1] == want[1] else None), r
+        low, middle, high = read(0.0)[0], read(0.5)[0], read(1.0)[0]
+        if middle is None or low is None and high is None:
+            return None
+        rising = middle < high if high is not None else low < middle  # type: ignore[operator]
+        lo, hi = 0.0, 1.0
+        for _ in range(16):
+            mid = (lo + hi) / 2
+            got, last = read(mid)
+            if got is not None and abs(got - want[0]) <= max(abs(want[0]) * 0.02, 0.05):
+                return {**last, "value": mid, "verified": True}
+            if got is None:  # yazılı uca düştük
+                below = low is None
+            else:
+                below = (got < want[0]) == rising
+            lo, hi = (mid, hi) if below else (lo, mid)
+        return None
+
     def _set_param(self, op: Any) -> None:
         index, slot, plugin = self._locate(op)
         pid = self._param(index, slot, plugin, op.param)
@@ -559,10 +592,18 @@ class FlMcpDaw:
         step = ["param", index, slot, pid, old, None]
         self._steps.append(step)
         if re.search(r"\d", op.value):
-            r = self._call("plugins.setParamValue", target=op.value, **at)
+            try:
+                r = self._call("plugins.setParamValue", target=op.value, **at)
+            except DawDisconnected:
+                raise
+            except DawError as e:  # köprü, ucu sayı olmayan ayarı ("Off"-3000Hz) aramaz ve eski değere döner
+                r = self._seek(at, op.value)
+                if not r:
+                    self._call("plugins.setParam", value=old, **at)
+                    raise DawRefused(f"{plugin} / {op.param} '{op.value}' yapılamadı.") from e
             if not r.get("verified"):
                 self._call("plugins.setParam", value=old, **at)
-                raise DawError(f"{plugin} / {op.param} '{op.value}' olamıyor; aralığı {' ile '.join(map(str, r.get('range') or []))}.")
+                raise DawRefused(f"{plugin} / {op.param} '{op.value}' olamıyor; aralığı {' ile '.join(map(str, r.get('range') or []))}.")
         else:  # "Low shelf", "Off" gibi seçenekler: az sayıda konum denenir
             seen = []
             for i in range(17):
@@ -572,7 +613,7 @@ class FlMcpDaw:
                     break
             else:
                 self._call("plugins.setParam", value=old, **at)
-                raise DawError(f"{plugin} / {op.param} için '{op.value}' seçeneği yok: {', '.join(dict.fromkeys(seen))[:300]}.")
+                raise DawRefused(f"{plugin} / {op.param} için '{op.value}' seçeneği yok: {', '.join(dict.fromkeys(seen))[:300]}.")
         for _ in range(10):  # FL yeni değeri bir sonraki döngüde bildirir
             time.sleep(0.05)
             now = self._call("plugins.getParam", **at)
@@ -762,11 +803,12 @@ class FlMcpDaw:
                 raise DawError("Proje kopyalanırken kaydedildi; yeniden dene.")
             os.replace(tmp, out)
             (target / "durum.json").write_text(snap.model_dump_json(), encoding="utf-8")
-            self._marks[out] = len(self._steps)
+            self._marks[out.resolve()] = len(self._steps)
             self._base, self._copied = out, before
             return out
 
     def restore(self, checkpoint: Path, expected: Snapshot | None = None) -> None:
+        checkpoint = checkpoint.resolve()  # Store Python'unda aynı kopya iki ayrı yolla gelebilir
         with self._lock:
             if checkpoint not in self._marks:
                 state = checkpoint.parent / "durum.json"
