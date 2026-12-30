@@ -4,7 +4,7 @@
 
 FL Studio 26.2'den eskiyse güncelle: köprünün belgeleri, eski sürümlerde kötü niyetli bir proje dosyasını açmanın kod çalıştırabildiğini söylüyor. [Image-Line duyurusu](https://support.image-line.com/action/knowledgebase?ans=1020). Tanımadığın `.flp` dosyalarını açma.
 
-1. [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) kur, aç ve `fLMCP` adında bir port ekle.
+1. [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) kur, aç ve `fLMCP` adında bir port ekle. loopMIDI kapalıyken Auralith FL Studio'ya bağlanamaz; görev çubuğundaki simgesine sağ tıklayıp **Autostart**'ı açarsan Windows ile başlar.
 2. FL Studio'yu kapat. Betikleri kopyala: `.venv\Scripts\auralith.exe --bridge install`. Var olan dosyaların yedeği alınır.
 3. FL Studio'yu aç: **Options > MIDI Settings > Input** içinde `fLMCP` portunu seç, **Controller type** için `fLMCP Bridge` seç, **Enable**'ı aç.
 4. Bir deneme projesini `auralith-test.flp` adıyla kaydet.
