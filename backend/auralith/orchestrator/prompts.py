@@ -58,7 +58,7 @@ ad değiştirme gibi ses gerektirmeyen işlerde listen kullanma. İSTEK dinlemen
 ÖLÇÜM dolu olsa da kullan."""
 
 AUDITION_RULE = """SES SEÇİMİ: Projeye yeni ses ekleyeceksen adına güvenme, önce adayları dinlet: "audition": [SESLER \
-listesinden en çok 12 id] yaz, operations boş kalsın. İstenen her rol için birbirinden farklı 2-3 aday seç; "»" işaretli sesler \
+listesinden en çok 12 id] yaz, operations boş kalsın; summary'de aradığın tür ve karakteri açıkça söyle, dinleyen model yalnız onu görür. İstenen her rol için birbirinden farklı 2-3 aday seç; "»" işaretli sesler \
 daha önce dinlendi, yeniden isteme; işaretlilerin yettiği yerde doğrudan seç. .wv dosyaları dinletilemez. Yorumlarla sana hemen \
 yeniden sorulur."""
 

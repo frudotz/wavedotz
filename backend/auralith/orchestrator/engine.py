@@ -271,7 +271,7 @@ class Engine:
                     proposal = prompts.parse(text)
                 if proposal.audition and audition:  # çalışma başına bir kez
                     audition = False
-                    feedback = self._audition(run, proposal.audition, library, deadline)
+                    feedback = self._audition(run, proposal.audition, library, deadline, proposal.summary)
                     project, snap, text = ask()
                     proposal = prompts.parse(text)
                 if self.library:
@@ -568,7 +568,7 @@ class Engine:
                 raise
             return f"Yapılamadı; yalnız ölçüm var. {e if isinstance(e, BudgetExceeded) else ''}".strip()
 
-    def _audition(self, run: dict, ids: list[str], library: dict, deadline: float) -> str:
+    def _audition(self, run: dict, ids: list[str], library: dict, deadline: float, aim: str) -> str:
         """Aday sesleri dinletir, duyulanı listeye ekler. Dönen metin yalnız dinletilemediyse doludur."""
         files = {}
         for sid, f in self.library.to_hear(ids, library).items():
@@ -585,7 +585,7 @@ class Engine:
             def fill(folder: Path) -> None:
                 for name in names:
                     (folder / name).write_bytes(files[name][2])
-            ask = prompts.AUDITION.format(files=", ".join(names), request=run["prompt"][:500])
+            ask = prompts.AUDITION.format(files=", ".join(names), request=f"{run['prompt'][:500]} / {aim[:500]}")
             return prompts.parse_audition(self._hearing(run, f"{len(names)} ses dinleniyor", ask, fill, deadline), names)
         try:
             said = hear(list(files))
