@@ -106,16 +106,19 @@ def scan(root: Path, limit: int = MAX_FILES, stop=lambda: False) -> tuple[dict[s
     return out, False
 
 
-def suggest(samples: dict[str, Sample], prompt: str, seed: str, per_type: int = 6) -> dict[str, list[Sample]]:
-    """Her türden, isteğe yakın olanlar önde, çeşitlilik için karışık kısa liste."""
+def suggest(samples: dict[str, Sample], prompt: str, seed: str, per_type: int = 6,
+            liked: str = "") -> dict[str, list[Sample]]:
+    """Her türden, isteğe yakın olanlar önde, çeşitlilik için karışık kısa liste. `liked`: beğeni notları."""
     wanted = {w for w in words(prompt).split() if len(w) > 2}
     rng = random.Random(seed)
+    liked = liked.casefold()
     groups: dict[str, list[tuple[float, Sample]]] = {}
     for s in samples.values():
         if s.type == "other":
             continue
         text = words(s.rel)
         score = len(wanted.intersection(text.split())) * 2 + rng.random() - (1 if _LAYER.search(text) else 0)
+        score += (5 if s.name.casefold() in liked else 0) - (.5 if s.name.lower().endswith(".wv") else 0)  # dinletilemez
         groups.setdefault(s.type, []).append((score, s))
     out = {}
     for kind in LABELS:

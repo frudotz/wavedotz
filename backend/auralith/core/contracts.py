@@ -317,6 +317,8 @@ class Proposal(Strict):
     # Kullanıcının mesajı bir önceki değişiklik hakkında ne diyor; "liked" kaydettirir, "undo" geri aldırır
     verdict: Literal["liked", "disliked", "undo"] | None = None
     listen: ListenRequest | None = None
+    # Model, seçmeden önce kütüphaneden bu kimlikli sesleri duymak istiyor
+    audition: list[Annotated[str, Field(max_length=40)]] = Field(default_factory=list, max_length=12)
     summary: str = Field(min_length=1, max_length=4000)
     operations: list[Operation] = Field(default_factory=list, max_length=200)
     samples: list[SamplePick] = Field(default_factory=list, max_length=32)
