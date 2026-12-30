@@ -7,6 +7,7 @@ import pytest
 from auralith.library import ears, samples
 from auralith.providers.base import Completion, ProviderError
 
+OGG = b"OggS" + bytes(22) + b"\1\3ses"  # tek sayfa, 3 bayt içerik
 DONE = {"summary": "Seçtim.", "operations": []}
 
 
@@ -21,10 +22,10 @@ def riff(*chunks):
 
 def test_ogg_inside_wav_is_sent_without_the_container(tmp_path):
     f = tmp_path / "a.wav"
-    f.write_bytes(riff(chunk(b"fmt ", b"g" * 18), chunk(b"data", b"OggSses"), chunk(b"LIST", b"fazla")))
-    assert ears.audio(f) == (b"OggSses", ".ogg")
-    f.write_bytes(riff(chunk(b"fmt ", b"g" * 18 + b"OggSbas"), chunk(b"data", b"OggSses")))
-    assert ears.audio(f) == (b"OggSbasOggSses", ".ogg")
+    f.write_bytes(riff(chunk(b"fmt ", b"g" * 18), chunk(b"data", OGG), chunk(b"LIST", b"fazla")))
+    assert ears.audio(f) == (OGG, ".ogg")
+    f.write_bytes(riff(chunk(b"fmt ", b"g" * 18 + OGG + b"dolgu"), chunk(b"data", OGG)))
+    assert ears.audio(f) == (OGG + OGG, ".ogg")
     pcm = riff(chunk(b"fmt ", b"\1" * 16), chunk(b"data", b"\0" * 8))
     f.write_bytes(pcm)
     assert ears.audio(f) == (pcm, ".wav") and f.read_bytes() == pcm
@@ -92,6 +93,22 @@ def test_failed_listening_falls_back_to_names(kit):
     st.model.listen = broken
     assert st.run("beat yap")["status"] == "done" and "adlarına göre seç" in st.model.prompts[1]
     assert not (st.s.home / "sounds.json").exists() or json.loads((st.s.home / "sounds.json").read_text()) == {}
+
+
+def test_one_broken_file_does_not_silence_the_others(kit):
+    st, sizes = kit(), []
+    st.model.answers = [json.dumps(x) for x in (
+        {"summary": "Dinleyeyim", "audition": list(st.ids.values()), "operations": []}, DONE)]
+
+    def picky(folder, *a):
+        got = {f.name: f.read_bytes() for f in folder.iterdir()}
+        sizes.append(len(got))
+        if any(b"Trap" in v for v in got.values()):
+            raise ProviderError("bozuk dosya")
+        return Completion(json.dumps({n: "tok" for n in got}))
+    st.model.listen = picky
+    assert st.run("beat yap")["status"] == "done"
+    assert sizes == [2, 1, 1] and "Soft Kick.wav » tok" in st.model.prompts[1]
 
 
 def test_liked_sounds_are_offered_again(tmp_path):
