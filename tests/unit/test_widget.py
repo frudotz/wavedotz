@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from auralith.widget import ICONS, NOTOPMOST, SHOW, TOPMOST, Widget, listening, place
+from auralith.widget import FACES, ICONS, NOTOPMOST, SHOW, TOPMOST, Widget, listening, place, recolor
 
 
 def test_panel_opens_under_icon_and_stays_on_screen():
@@ -99,6 +99,27 @@ def test_icons_are_shipped():
     assert all((Path(auralith.__file__).parent / "icons" / f"{n}.png").is_file() for n in ICONS)
 
 
+def test_icon_takes_the_shades_of_the_theme():
+    from auralith.core.config import THEMES
+    assert set(FACES) == set(THEMES)
+    for theme, faces in FACES.items():
+        for old, new in zip(FACES["mor"], faces):
+            assert recolor(tuple(bytes.fromhex(old)), theme) == tuple(bytes.fromhex(new))
+        assert recolor((255, 255, 255), theme) == (255, 255, 255)
+
+
+def test_icon_is_repainted_only_when_the_saved_theme_changes(widget, tmp_path):
+    drawn, f = [], tmp_path / "config.yaml"
+    widget.home, widget.theme, widget.config_at, widget._draw = tmp_path, None, 0, drawn.append
+    widget._paint()
+    for n, text in enumerate(("ui: {theme: mavi}", "ui: {theme: mavi, producer_name: a}", "ui: {theme: yok}", "[")):
+        f.write_text(text, encoding="utf-8")
+        os.utime(f, (n + 10, n + 10))
+        widget._paint()
+        widget._paint()
+    assert drawn == ["mor", "mavi", "mor"]
+
+
 def test_reused_window_number_is_not_ours(widget):
     widget.w.owners[PANEL] = 77
     widget.close()
@@ -156,7 +177,7 @@ def ticking(widget, monkeypatch):
     widget.service, widget.with_fl, widget.misses, widget.last_check = None, True, 0, -100
     widget.last_ping = float("inf")
     widget.root = SimpleNamespace(destroy=lambda: widget.closed.append(1), after=lambda *_: None)
-    widget._asked = lambda: False
+    widget._asked, widget._paint = lambda: False, lambda: None
     monkeypatch.setattr("auralith.widget.read_link", lambda _: widget.link)
     monkeypatch.setattr("auralith.widget.listening", lambda _: True)
     return widget
