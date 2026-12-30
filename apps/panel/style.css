@@ -266,6 +266,23 @@ button:disabled {
   background: transparent;
 }
 
+.btn-send .faces {
+  --m1: var(--g1);
+  --m2: var(--g2);
+  --m3: var(--g3);
+  border-top-right-radius: 8px;
+  corner-shape: round;
+}
+
+[data-theme="sari"] .btn-send .faces {
+  --m2: color-mix(in oklab, var(--g2) 82%, var(--g4));
+}
+
+[data-theme="kontrast"] .btn-send .faces {
+  --m1: #d0d0d0;
+  --m2: #707070;
+}
+
 .btn-send:hover:not(:disabled) .faces {
   filter: brightness(1.15);
 }
@@ -1719,6 +1736,11 @@ pre {
 .m4 { fill: var(--m4); stroke: var(--m4); }
 .m5 { fill: var(--m5); stroke: var(--m5); }
 
+header .faces {
+  border-radius: 0 0 8px 8px;
+  corner-shape: round;
+}
+
 .off header .faces {
   filter: grayscale(1) brightness(0.7);
 }
@@ -1818,6 +1840,8 @@ pre {
 /* --- Composer --- */
 .composer {
   flex: none;
+  border-radius: 8px 8px 0 0;
+  corner-shape: round;
   background: var(--raised);
 }
 
