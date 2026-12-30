@@ -182,3 +182,22 @@ def test_open_request_is_seen_once_and_old_ones_are_ignored(widget, tmp_path):
     flag.touch()
     os.utime(flag, (0, 0))
     assert not widget._asked() and not flag.exists()
+
+
+def test_first_frame_keeps_the_visible_part_at_the_planned_size(widget):
+    moved, w = [], widget.w
+    w.title, w.rect = lambda _: "Auralith", lambda _: (100, 200, 540, 960)
+    w.page, w.cut = lambda _: (8, 31, 432, 752), lambda *_: True
+    w.SetWindowPos = lambda *a: moved.append(a[2:6])
+    widget.box = None
+    widget._frame()
+    assert moved == [(92, 169, 456, 799)]
+    w.page = lambda _: (8, 31, 448, 791)
+    widget._frame()
+    assert len(moved) == 1 and widget.box == (8, 31, 448, 791)
+
+
+def test_hide_button_on_the_page_hides_the_window(widget):
+    widget.w.title = lambda _: "Auralith gizle"
+    widget._frame()
+    assert not widget.shown
