@@ -12,7 +12,7 @@ from ..core.contracts import Mode, Plan, Proposal, Scope, Snapshot, Support, new
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision, Unavailable
 from ..storage.store import Store, snapshot_hash
 from . import ops
-from .base import DawAdapter, DawBusy, DawDisconnected, DawError
+from .base import DawAdapter, DawBusy, DawDisconnected, DawError, DawRefused
 
 
 @dataclass
@@ -227,14 +227,14 @@ class Gateway:
                 except (DawError, OSError) as e:
                     raise Unavailable(f"Yeni kanallar hazırlanamadı, işlem yapılmadı. {e}") from e
 
-            done = 0
+            done, skipped = 0, []
             for n, op in enumerate(plan.proposal.operations):
                 if cancelled():
                     break
                 key = f"{plan.id}:{n}"
                 expected, d = ops.simulate(state, op)
                 self.store.journal(key, plan, n, d["before"])
-                error, actual, written = "", None, None
+                error, actual, written, refused = "", None, None, False
                 try:
                     try:
                         target = f"{getattr(op, 'pattern', None)}:{getattr(op, 'channel', None)}"
@@ -243,6 +243,8 @@ class Gateway:
                             notes[target] = written
                     except DawDisconnected:
                         raise
+                    except DawRefused as e:
+                        error, refused = str(e), True
                     except Exception as e:  # adaptör hatası projeyi yarım bırakmasın
                         error = str(e) or type(e).__name__
                     actual = self.daw.snapshot()
@@ -256,6 +258,11 @@ class Gateway:
                     self.store.journal_end(key, "unknown", error="proje değişti")
                     return Outcome("needs_human", base, done, "Çalışma sırasında başka bir proje açıldı ya da proje "
                                    "farklı kaydedildi; yazma durdu. Son işlemin sonucu bilinmiyor.")
+                if refused and not ops.mismatches(state, actual):  # bir ayar yüzünden bütün iş geri alınmaz
+                    self.store.journal_end(key, "failed", error=error)
+                    emit("operation.failed", op=op.type, target=d["target"], message=f"{error} Bu ayarı atladım.")
+                    skipped.append(error)
+                    continue
                 expected = ops.settle(state, op, expected, actual, written)
                 wrong = ops.mismatches(expected, actual)
                 foreign = ops.foreign_changes(state, expected, actual)
@@ -277,6 +284,8 @@ class Gateway:
                 self.store.journal_end(key, "applied", d["after"])
                 emit("operation.applied", position=n, **d)
             if not done:
+                if skipped:  # iptal değil: istenen tek şey kabul edilmedi, proje eski hâlinde
+                    return Outcome("restored", base, 0, f"Değişiklik yapılamadı. {' '.join(skipped)}", skipped)
                 return Outcome("cancelled", base, 0, "Hiçbir işlem uygulanmadı.")
             rev = self.store.add_revision(project_id, state, plan.proposal.summary[:200])
             try:
@@ -286,10 +295,11 @@ class Gateway:
                      message=f"Değişiklik uygulandı ama yeni revizyonun kopyası alınamadı: {e}")
             else:
                 emit("verify.completed", revision=rev["number"], ok=True, message="Sonuç geri okunarak doğrulandı.")
-            if done < len(plan.proposal.operations):
+            if done + len(skipped) < len(plan.proposal.operations):
                 return Outcome("cancelled", rev, done,
                                f"Durduruldu. {done}/{len(plan.proposal.operations)} işlem uygulanmıştı ve duruyor.")
-            return Outcome("applied", rev, done, f"{done} işlem uygulandı ve doğrulandı.")
+            return Outcome("applied", rev, done, f"{done} işlem uygulandı ve doğrulandı."
+                           + (f" Atlanan ayar: {' '.join(skipped)}" if skipped else ""), skipped)
 
     def _arrange(self, plan: Plan, base: dict, state: Snapshot, emit) -> Outcome:
         """Playlist yalnız dosyadan değişir: proje yedeklenir, kaydedilir, dosyası değiştirilir ve FL yeniden yükler."""

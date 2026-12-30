@@ -19,6 +19,10 @@ class DawBusy(DawError):
     """Kullanıcı FL'de bir şey yapıyor (çalıyor, menü açık); hiçbir şey yazılmadı."""
 
 
+class DawRefused(DawError):
+    """Tek bir ayar kabul edilmedi ve eski değerinde; planın kalanı sürebilir."""
+
+
 class DawAdapter(Protocol):
     name: str
 
