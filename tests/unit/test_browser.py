@@ -93,6 +93,20 @@ def test_missing_channel_is_reported(tmp_path):
         loader(FakeFL(works=False, indexed=True), tmp_path).load(b"x")
 
 
+def test_instrument_that_gets_its_name_late_is_not_a_failure(tmp_path):
+    fl, polls = FakeFL(indexed=True), []
+
+    def call(action, **p):
+        r = fl.call(action, **p)
+        if action == "channels.all" and len(fl.channels) == 2:
+            polls.append(1)
+            if len(polls) < 4:  # FL Slayer: kanal var, adı henüz bizim kaydımızınki değil
+                r["channels"][-1] = {"name": "FL Slayer"}
+        return r
+    made = browser.ChannelLoader(call, tmp_path, fl, lambda _: None).load(b"x")
+    assert made["name"] == browser.HELPER and len(polls) == 4
+
+
 def test_preset_points_to_the_original_sound(tmp_path):
     enc = flp_writer._encode_event
     body = enc(199, b"11.0.4\0") + enc(21, 0) + enc(132, 0) + enc(192, b"Sampler\0")
