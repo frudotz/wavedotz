@@ -666,6 +666,22 @@ def test_effect_is_added_and_tuned_later_then_both_are_undone(fx):
     assert not b.mx[1]["slots"]
 
 
+def test_undo_falls_back_to_the_file_when_fl_history_is_not_enough(fx):
+    b, gw, flp = fx
+    assert planned(gw, EFFECT)().status == "applied"
+    b.log = [lambda: None]  # FL'nin geçmişi efekti kaldırmıyor
+    seen = []
+
+    def go(path, changed):
+        seen.append(path.read_bytes())
+        b.mx[1]["slots"].clear()
+        return {"ok": True}
+    gw.daw.relaunch = go
+    gw.undo(gw.last_project, 1)
+    assert seen == [b"FLhd-v1"] and not b.mx[1]["slots"] and flp.read_bytes() == b"FLhd-v1"
+    assert next(gw.store.home.rglob("geri-almadan-once.flp")).read_bytes() == b"FLhd-v1+"
+
+
 def test_wrong_setting_is_refused_before_anything_changes(fx):
     b, gw, _ = fx
     assert planned(gw, EFFECT)().status == "applied"

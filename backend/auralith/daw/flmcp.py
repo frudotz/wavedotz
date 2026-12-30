@@ -744,6 +744,11 @@ class FlMcpDaw:
             left += [f"ses kanalı {c.name}" for c in now.channels[len(want.channels):]]
             old = {p.index for p in want.patterns}
             left += [f"boş pattern {p.index} ({p.name})" for p in now.patterns if p.index not in old]
+            if left and not want.dirty and now.path:  # FL'nin geçmişi yetmedi; o anki dosyada her şey vardı
+                self.save()
+                shutil.copyfile(now.path, checkpoint.parent / "geri-almadan-once.flp")
+                self._reopen(checkpoint.read_bytes())
+                return
             if left:
                 raise DawError("Kalan her şey geri alındı. Şunları elle sil: " + ", ".join(left) + ".")
 
