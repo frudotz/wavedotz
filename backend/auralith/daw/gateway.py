@@ -139,6 +139,17 @@ class Gateway:
         self.store.set_checkpoint(revision["id"], art["id"])
         return self.store.revision(revision["id"])
 
+    def busy_playing(self, plan: Plan) -> bool:
+        """Kanal eklemek FL'nin durmasını ister; kullanıcı çalarken beklenir, şarkısı durdurulmaz."""
+        if not hasattr(self.daw, "playing") or ops.file_plan(plan.proposal) or not any(
+                op.type in ("add_sample_channel", "load_instrument") for op in plan.proposal.operations):
+            return False
+        with self.lock:
+            try:
+                return self.daw.playing()
+            except DawError:
+                return False  # uygulama adımı nedeni kendisi söyler
+
     def execute(self, plan: Plan, project_id: str, scope: Scope, mode: Mode, *, approved: bool,
                 cancelled: Callable[[], bool] = lambda: False,
                 emit: Callable[..., object] = lambda *a, **k: None) -> Outcome:
