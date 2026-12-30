@@ -73,6 +73,6 @@ restore.completed, project.saved, file.ready, audio.capture, playback.waiting, m
 Ölçüm sorunları `analysis.metrics.problems` içindedir.
 `file.ready`: diziliş (`arrange_patterns`) içeren plan yeni bir .flp'ye yazıldı; açık proje değişmez, revizyon açılmaz.
 `audio.capture`: model şarkıyı duymak istedi (`Proposal.listen`); kayıt, ölçüm ve izin varsa dinleme aynı çalışmada, en çok bir kez yapılır. Kayıtta `metrics.kayıt` ve `metrics.dinleme` bulunur, seviye eşitlidir.
-`playback.waiting`: plan kanal ekliyor ve FL çalıyor; şarkı durunca kendiliğinden uygulanır (en çok 10 dk beklenir).
+`playback.waiting`: plan kanal ekliyor ama FL çalıyor ya da bir menüsü açık; engel kalkınca kendiliğinden uygulanır (en çok 10 dk beklenir).
 `audition`: model, eklemeden önce kütüphaneden en çok 12 sesi duymak istedi. İzin varsa adsız kopyaları dinleyiciye gider (çalışma başına bir kez), yorumlar veri klasöründeki `sounds.json` içinde kalır; aynı ses yeniden gönderilmez.
 `data.message` varsa kullanıcıya gösterilecek kısa Türkçe metindir. `task.*` olaylarında `data.role`, `data.provider`.
