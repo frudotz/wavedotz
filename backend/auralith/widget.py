@@ -27,6 +27,7 @@ PAGE_CLASS, HIDE = "Chrome_RenderWidgetHostHWND", "Auralith gizle"  # HIDE: fram
 ICONS = (48, 60, 72, 96, 120, 144)  # %100-%300 ölçek
 TOPMOST, NOTOPMOST = -1, -2
 NOSIZE, NOMOVE, NOZORDER, NOACTIVATE = 1, 2, 4, 0x10
+FRAME = 0xC40000  # başlık çubuğu ve boyutlandırma kenarı
 
 
 def browser() -> Path | None:
@@ -138,6 +139,10 @@ class Windows:
         if self.u.SetWindowRgn(hwnd, region, True):
             for what, off in ((38, 1), (34, -2)):  # Windows 11'in cam arka planı ve kenar çizgisi kesilen bölümde görünmesin
                 self.dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), what, ctypes.byref(ctypes.c_int(off)), 4)
+            style = self.u.GetWindowLongW(wintypes.HWND(hwnd), -16)
+            if style & FRAME:  # yoksa kesilen başlık çubuğunun üst kenarı ince bir çizgi olarak görünür
+                self.u.SetWindowLongW(wintypes.HWND(hwnd), -16, style & ~FRAME)
+                self.u.SetWindowPos(hwnd, None, 0, 0, 0, 0, NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | 0x20)
             return True
         self.g.DeleteObject(region)
         return False
