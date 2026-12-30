@@ -307,7 +307,8 @@ function updateHeader() {
   const titleEl = $("projectTitle");
   const revEl = $("projectRev");
   if (state.project) {
-    titleEl.textContent = state.project.title ? `${state.project.title} projesi` : "Adsız proje";
+    const title = state.project.title;
+    titleEl.textContent = !title ? "Adsız proje" : /projesi$/i.test(title) ? title : `${title} projesi`;
     revEl.textContent = `r${state.project.active_revision ?? 0}`;
     revEl.hidden = false;
     revEl.title = `Etkin revizyon: ${state.project.active_revision ?? 0}`;
