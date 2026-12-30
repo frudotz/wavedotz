@@ -51,7 +51,8 @@ class FakeWindows:
 def widget():
     w = Widget.__new__(Widget)
     w.w, w.panel, w.icon, w.shown, w.front, w.hold = FakeWindows(), PANEL, ICON, True, None, None
-    w.service = SimpleNamespace(pid=2, poll=lambda: None, terminate=lambda: w.ended.append(2))
+    w.service = SimpleNamespace(pid=2, poll=lambda: None, terminate=lambda: w.ended.append(2),
+                                wait=lambda _: None)
     w.ended, w.root = [], SimpleNamespace(destroy=lambda: None)
     return w
 
@@ -118,3 +119,17 @@ def test_browser_opens_when_the_small_window_cannot(tmp_path, monkeypatch):
     monkeypatch.setattr(cli.webbrowser, "open", opened.append)
     cli.show(tmp_path, {"port": 1, "token": "t"}, False)
     assert opened == ["http://127.0.0.1:1/#t=t"]
+
+
+def test_click_after_window_was_closed_opens_a_new_one(widget, monkeypatch, tmp_path):
+    from auralith import widget as module
+    started = []
+    monkeypatch.setattr(module, "browser", lambda: tmp_path / "msedge.exe")
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: started.append(a) or "yeni")
+    widget.panel, widget.shown, widget.home, widget.link = None, False, tmp_path, {"port": 1, "token": "t"}
+    widget.service.wait = lambda _: None
+    widget.toggle()
+    assert widget.ended == [2] and started and widget.service == "yeni" and widget.shown
+    widget.service = SimpleNamespace(poll=lambda: None)
+    widget.toggle()  # açılırken ikinci tıklama yeni süreç başlatmaz
+    assert len(started) == 1
