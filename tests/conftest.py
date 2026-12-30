@@ -18,6 +18,7 @@ class Studio:
             lambda: self.s.config, default_root=home / "sesler", database=home / "pluginler", kits=home / "kitler"))
         self.s.open_folder = lambda p: None
         self.s.engine.retry_wait = 0.01
+        self.s.engine.connected = lambda: []  # arka plandaki durum denetimi sonucu değiştirmesin
         self.http = TestClient(create_app(self.s, TOKEN), base_url="http://127.0.0.1",
                                headers={"X-Auralith-Token": TOKEN})
 
@@ -25,6 +26,10 @@ class Studio:
         r = self.http.post("/v1/runs", json={"prompt": prompt, **body})
         assert r.status_code == 202, r.text
         return self.settle(r.json()["id"])
+
+    def ask(self, prompt="Tempoyu değiştir", **body):
+        """Copilot modunda: orta riskli plan onay bekler."""
+        return self.run(prompt, mode="copilot", **body)
 
     def settle(self, rid):
         end = time.time() + 20

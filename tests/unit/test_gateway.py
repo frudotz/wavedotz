@@ -44,11 +44,22 @@ def test_apply_verifies_and_creates_restorable_revision(gw):
 def test_low_risk_is_automatic_and_high_risk_needs_approval(gw):
     low, project = make(gw, VOL)
     assert low.risk == Risk.R1 and not low.needs_approval
-    high, _ = make(gw, TEMPO)
+    high, _ = make(gw, TEMPO, mode=Mode.COPILOT)
     assert high.needs_approval
     with pytest.raises(Forbidden):
-        go(gw, high, project, approved=False)
+        go(gw, high, project, approved=False, mode=Mode.COPILOT)
     assert gw.daw.writes == 0
+
+
+def test_change_that_can_be_undone_is_not_asked(gw):
+    plan, project = make(gw, TEMPO)
+    assert plan.risk == Risk.R2 and not plan.needs_approval
+    gw.daw.unsupported |= {"restore"}
+    assert make(gw, TEMPO)[0].needs_approval
+    with pytest.raises(Forbidden):
+        go(gw, plan, project, approved=False)
+    gw.daw.unsupported -= {"restore"}
+    assert go(gw, plan, project, approved=False).status == "applied"
 
 
 def test_stale_plan_is_rejected_after_manual_change(gw):
@@ -183,7 +194,7 @@ def test_notes_round_trip_and_replacing_needs_approval(gw):
                          {"type": "write_notes", "pattern": 2, "channel": 4, "notes": notes})
     assert not plan.needs_approval
     assert go(gw, plan, project, approved=False).status == "applied"
-    again, _ = make(gw, {"type": "write_notes", "pattern": 2, "channel": 4, "notes": []})
+    again, _ = make(gw, {"type": "write_notes", "pattern": 2, "channel": 4, "notes": []}, mode=Mode.COPILOT)
     assert again.needs_approval
 
 

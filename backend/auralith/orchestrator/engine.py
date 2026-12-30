@@ -1,6 +1,7 @@
 """Run akışı: oku, yönlendir, öner, doğrula, onay, uygula, ölç, gerekirse revize et."""
 from __future__ import annotations
 
+import json
 import logging
 import re
 import shutil
@@ -12,13 +13,14 @@ from pathlib import Path
 
 from ..audio import analysis, render_qa
 from ..audio.wav import read_wav, write_wav
-from ..core.config import Config
+from ..core.config import Config, ModelRef
 from ..core.contracts import (Capability, ListenRequest, MemoryHit, Mode, Plan, Risk, Role, RunRequest, RunStatus,
                               Scope, Snapshot, Support, new_id)
-from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision
+from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision, Unavailable
 from ..daw import ops
-from ..daw.base import DawBusy
+from ..daw.base import DawBusy, DawError
 from ..daw.gateway import Gateway
+from ..diagnose import Doctor
 from ..library import ears
 from ..library.catalog import Catalog
 from ..memory.evaluations import clean as _names
@@ -90,11 +92,13 @@ class Engine:
                  learn: Callable[[dict, str, str], str | None] = lambda last, verdict, said: None,
                  connected: Callable[[], list[str]] = lambda: [],
                  command: Callable[[dict, str], str] | None = None,
-                 evaluate: Callable[[dict], None] | None = None):
+                 evaluate: Callable[[dict], None] | None = None, doctor: Doctor | None = None,
+                 repair: Callable[[], bool] = lambda: False):
         self.store, self.gateway, self.providers = store, gateway, providers
         self.config, self.memory, self.library, self.learn = config, memory, library, learn
         self.connected = connected
         self.command, self.evaluate = command, evaluate
+        self.doctor, self.repair = doctor, repair
         self.before: dict[str, tuple] = {}  # çalışma -> (yer, ses, hız): değişiklikten önceki hâl
         self.cancels: dict[str, threading.Event] = {}  # çalışma bitene kadar aynı nesne
         self.lock = threading.RLock()  # durum geçişi ile iptal kararı birlikte
@@ -107,13 +111,20 @@ class Engine:
         if req.provider and req.provider not in self.providers:
             raise Invalid("Bilinmeyen sağlayıcı.")
         local = self.command and _command(req.prompt)
+        if not local and not any(self.allowed(p) for p in ([req.provider] if req.provider else self.providers)):
+            raise Forbidden("Bu yapay zekâya veri gönderme izni vermedin. Ayarlar > Gizlilik'ten izin ver.")
         if not local and req.mode == Mode.AUTONOMOUS and not self.gateway.autonomous_allowed():
             raise Forbidden("Otonom mod kapalı: bu FL bağlantısında render ya da geri dönüş doğrulanmadı.")
         if local:
             pid = req.project_id or self.gateway.last_project or self.store.project_for("memory", "Hafıza")
             project, manual = self.store.project(pid), False
         else:
-            project, manual = self.gateway.sync()
+            try:
+                project, manual = self.gateway.sync()
+            except Unavailable:
+                if not self.repair():
+                    raise
+                project, manual = self.gateway.sync()
         if req.project_id and req.project_id != project["id"]:
             raise Conflict("FL Studio'da başka bir proje açık.")
         with self.lock:  # güncelleme ve iptal, kaydı yarım görmesin
@@ -180,10 +191,10 @@ class Engine:
                 self.store.emit(run_id, "budget.limit", message=str(e))
                 self._finish(run_id, S.AWAITING_HUMAN, str(e))
             except (AuralithError, ProviderError) as e:
-                self._finish(run_id, S.FAILED, str(e))
-            except Exception:
+                self._finish(run_id, S.FAILED, str(e), error=e)
+            except Exception as e:
                 log.exception("run %s", run_id)
-                self._finish(run_id, S.FAILED, "Beklenmeyen hata. Ayrıntı günlükte.")
+                self._finish(run_id, S.FAILED, "Beklenmeyen hata. Ayrıntı günlükte.", error=e)
             finally:
                 with self.lock:
                     if self.store.run(run_id)["status"] not in ACTIVE:
@@ -201,8 +212,32 @@ class Engine:
             except Exception:
                 log.exception("Değerlendirme yazılamadı")
 
-    def _finish(self, run_id: str, status: RunStatus, message: str) -> None:
+    def _diagnose(self, run_id: str, status: RunStatus, message: str, technical: bool, error: Exception | None) -> None:
+        """Son olaydan önce çalışır: panel, çalışma bitince akışı kapatır."""
+        run = self.store.run(run_id)
+        cancel = self.cancels.get(run_id)
+        if not self.doctor or run["status"] not in ACTIVE or (cancel and cancel.is_set()) or _command(run["prompt"]):
+            return
+        try:
+            if technical:
+                steps = [f"{e.type} {e.data.get('message') or ''}".strip() for e in self.store.events(run_id)
+                         if e.type not in ("plan.ready", "beat.heard", "audio.heard", "memory.learned")]
+
+                def ask(prompt: str) -> str:
+                    return self._complete(run, Role.DIAGNOSIS, "Sorunun nedeni araştırılıyor", prompt, [], time.monotonic() + 90)
+                said = self.doctor.failed(run, message, error, steps, None if isinstance(error, ProviderError) else ask)
+            else:
+                said = self.doctor.worked(run) if status == S.DONE else None
+            if said:
+                self.store.emit(run_id, "diagnosis.ready", **said)
+        except Exception:
+            log.exception("sorun analizi")
+
+    def _finish(self, run_id: str, status: RunStatus, message: str, *, technical: bool = False,
+                error: Exception | None = None) -> None:
+        """`technical`: çalışma kullanıcıya kalsa da nedeni araştırılacak bir hata."""
         failed = status == S.FAILED
+        self._diagnose(run_id, status, message, technical or failed, error)
         text = {"error": message} if failed else {"summary": message}
         with self.store.db.tx():  # bitiş durumu ve son olay birlikte görünür
             if self.store.move_run(run_id, ACTIVE, status, **text):
@@ -211,15 +246,47 @@ class Engine:
                 self._evaluate(run_id)
 
     # --- düşünme -----------------------------------------------------------
+    def allowed(self, provider: str) -> bool:
+        """Kullanıcı verisinin bu sağlayıcıya gitmesine izin verdi mi; yerel sağlayıcı izin istemez."""
+        p = self.providers.get(provider)
+        return bool(p) and (not getattr(p, "cloud", False) or self.config().privacy.consents.get(provider, False))
+
+    def _call(self, run: dict, role: str, ref: ModelRef, reason: str, memory_ids: list[str], work: Callable) -> str:
+        """Tek model çağrısı: görev kaydı, kullanım ve olaylar."""
+        rid, name = run["id"], ref.model or "varsayılan"
+        if not self.allowed(ref.provider):  # izin çalışma sırasında kapatılmış olabilir
+            raise ProviderError(f"{ref.provider} için veri izni kapalı.")
+        tid = self.store.start_task(rid, role, ref.provider, name, prompts.VERSION, reason, memory_ids)
+        self.store.emit(rid, "task.started", task_id=tid, role=role, provider=ref.provider, model=ref.model, reason=reason)
+        t0, done, error = time.monotonic(), None, ""
+        try:
+            done = work()
+            return done.text
+        except ProviderError as e:
+            error = str(e)
+            raise
+        finally:
+            self.store.add_usage(rid, tid, ref.provider, name, done and done.input_tokens, done and done.output_tokens,
+                                 time.monotonic() - t0)
+            self.store.end_task(tid, "completed" if done else "failed", error)
+            self.store.emit(rid, "task.completed", task_id=tid, role=role, provider=ref.provider, ok=bool(done),
+                            **({"message": error} if error else {}))
+
     def _complete(self, run: dict, role, reason: str, prompt: str, memory_ids: list[str], deadline: float) -> str:
         cfg, cancel = self.config(), self.cancels[run["id"]]
         last: ProviderError | None = None
-        shared = routing.share(run["prompt"], role, self.connected(), self.store.recent_calls()) \
-            if cfg.models.auto_share else []
-        for ref in routing.models_for(cfg, role, run["provider"], shared):
+        connected = [p for p in self.connected() if self.allowed(p)]
+        shared = routing.share(run["prompt"], role, connected, self.store.recent_calls()) if cfg.models.auto_share else []
+        refs = routing.models_for(cfg, role, run["provider"], shared)
+        if cfg.models.auto_share and not any(self.allowed(r.provider) for r in refs) and not run["provider"]:
+            refs = [ModelRef(provider=p) for p in connected or self.providers if self.allowed(p)]  # tek modelle de çalışılır
+        for ref in refs:
             provider = self.providers.get(ref.provider)
             if not provider:
                 last = ProviderError(f"{ref.provider} sağlayıcısı tanımlı değil.")
+                continue
+            if not self.allowed(ref.provider):
+                last = last or ProviderError(f"{provider.label} için veri izni vermedin. Ayarlar > Gizlilik'ten açabilirsin.")
                 continue
             for attempt in range(2):
                 used = self.store.run(run["id"])["calls_used"]
@@ -228,25 +295,13 @@ class Engine:
                     raise BudgetExceeded(f"Model çağrısı sınırı doldu ({used}). Son durum kayıtlı.")
                 if left <= 0:
                     raise BudgetExceeded("Süre sınırı doldu. Son durum kayıtlı.")
-                tid = self.store.start_task(run["id"], role, ref.provider, ref.model or "varsayılan",
-                                            prompts.VERSION, reason, memory_ids)
-                self.store.emit(run["id"], "task.started", task_id=tid, role=role, provider=ref.provider,
-                                model=ref.model, reason=reason)
-                t0, done, error = time.monotonic(), None, ""
                 try:
-                    done = provider.complete(prompt, ref.model, min(left, cfg.execution.model_timeout_seconds), cancel)
-                    return done.text
+                    return self._call(run, role, ref, reason, memory_ids, lambda: provider.complete(
+                        prompt, ref.model, min(left, cfg.execution.model_timeout_seconds), cancel))
+                except ProviderCancelled:
+                    raise
                 except ProviderError as e:
-                    last, error = e, str(e)
-                    if isinstance(e, ProviderCancelled):
-                        raise
-                finally:
-                    self.store.add_usage(run["id"], tid, ref.provider, ref.model or "varsayılan",
-                                         done and done.input_tokens, done and done.output_tokens,
-                                         time.monotonic() - t0)
-                    self.store.end_task(tid, "completed" if done else "failed", error)
-                    self.store.emit(run["id"], "task.completed", task_id=tid, role=role, provider=ref.provider,
-                                    ok=bool(done), **({"message": error} if error else {}))
+                    last = e
                 if not isinstance(last, ProviderBusy):
                     break
                 if attempt == 0 and cancel.wait(self.retry_wait):
@@ -355,7 +410,7 @@ class Engine:
                 self.store.emit(rid, "project.undone", message=result)
                 return self._finish(rid, S.DONE, result)
             except AuralithError as e:
-                return self._finish(rid, S.AWAITING_HUMAN, str(e))
+                return self._finish(rid, S.AWAITING_HUMAN, str(e), technical=not isinstance(e, Conflict), error=e)
         if judged and plan.proposal.verdict == "liked" and req.mode != Mode.READ_ONLY:
             try:
                 said = self.gateway.save(run["project_id"])
@@ -420,7 +475,7 @@ class Engine:
     # --- uygulama ----------------------------------------------------------
     def _spot(self, run: dict, plan: Plan, touched: dict[str, set[int]] | None) -> dict | None:
         """Değişikliğin duyulacağı yer: yazılan pattern, yoksa modelin bu çalışmada dinlediği yer."""
-        if not self._ear() or run["mode"] == Mode.READ_ONLY or ops.file_plan(plan.proposal) or \
+        if not self._judges() or run["mode"] == Mode.READ_ONLY or ops.file_plan(plan.proposal) or \
                 self.gateway.capabilities().get("audio.capture", Capability()).support != Support.SUPPORTED:
             return None
         if touched and run["id"] in self.before:
@@ -484,15 +539,17 @@ class Engine:
             files = {"yeni.wav": new, **({"eski.wav": old[0]} if old else {})}
             snap = self.store.snapshot(self.store.project(run["project_id"])["active_revision_id"])
             names = [c.name for c in snap.channels if c.index in touched["channel"] and not c.muted]
+            beat = self._rhythm(run, plan, spot, snap, touched, deadline)
 
             def fill(folder: Path) -> None:
                 for name, x in files.items():
                     write_wav(folder / name, x * (0.89 / peak), sr)
-            said = self._hearing(run, "Eski ve yeni hâl karşılaştırılıyor" if old else "Yazılan beat dinleniyor",
-                                 prompts.LISTEN_CHANGE.format(
-                                     files=", ".join(files), request=run["prompt"][:500], sounds=", ".join(names)[:500],
-                                     plan=plan.proposal.summary[:600],
-                                     compare=prompts.COMPARE if old else ""), fill, deadline)[:1500]
+            said, heard = self._judge(run, "Eski ve yeni hâl karşılaştırılıyor" if old else "Yazılan beat dinleniyor",
+                                      prompts.LISTEN_CHANGE.format(
+                                          request=run["prompt"][:500], sounds=", ".join(names)[:500],
+                                          plan=plan.proposal.summary[:600],
+                                          compare=prompts.COMPARE if old else ""), list(files), fill, deadline)
+            said, groove = said[:1500], beat()
         except ProviderCancelled:
             raise
         except (AuralithError, ProviderError, BudgetExceeded, OSError, ValueError) as e:
@@ -500,10 +557,12 @@ class Engine:
             return False
         verdict, _, why = said.partition("\n")
         good, ask = "GEÇER" in verdict, "SOR" in verdict
+        if groove:  # kulak beğense de ritim hatası düzeltilir
+            good, ask, why = False, False, f"{why.strip()}\nRitim: {groove}"
         fix = not good and not ask and rounds < SELF_CHECKS
         self.store.emit(rid, "beat.heard", ok=good, comment=_names(why.strip() or verdict),
                         takes=self._keep(run, {"new": new, **({"old": old[0]} if old else {})}, 0.89 / peak, sr),
-                        message="Yeni hâlini dinledim, " + (
+                        message=f"Yeni hâlini {'dinledim' if heard else 'ölçümle değerlendirdim'}, " + (
             "yerinde." if good else "düzeltiyorum." if fix else "sana soruyorum."))
         if good:
             return False
@@ -550,7 +609,8 @@ class Engine:
             raise BudgetExceeded(f"Süre sınırı doldu. {out.message}")
         if out.status != "applied":
             status = {"cancelled": S.CANCELLED, "restored": S.FAILED}.get(out.status, S.AWAITING_HUMAN)
-            return self._finish(rid, status, out.message)
+            return self._finish(rid, status, out.message, technical=out.status == "needs_human",
+                                error=DawError("; ".join(out.details)) if out.details else None)
         summary = out.message
         if spot and self._check_beat(run, plan, summary, deadline, touched):
             return
@@ -624,7 +684,8 @@ class Engine:
         def fill(folder: Path) -> None:
             write_wav(folder / "mix.wav", x[:sr * LISTEN_SECONDS], sr)
         try:
-            return self._hearing(run, "Şarkı dinleniyor", prompts.LISTEN, fill, deadline)[:1500]
+            return self._hearing(run, "Şarkı dinleniyor", prompts.HEAR.format(files="mix.wav") + prompts.LISTEN, fill,
+                                 deadline)[:1500]
         except (ProviderError, BudgetExceeded) as e:
             if isinstance(e, ProviderCancelled):
                 raise
@@ -671,39 +732,92 @@ class Engine:
             log.exception("dinlenen sesler saklanamadı")
         return "" if said else "Sesler dinlenemedi; adlarına göre seç ve bunu uncertainties'e yaz."
 
-    def _ear(self) -> Provider | None:
-        """İzin varsa ses dinleyebilen sağlayıcı."""
-        provider = self.providers.get(self.config().models.listener.provider)
-        return provider if self.config().privacy.cloud_audio and hasattr(provider, "listen") else None
+    def _judges(self) -> list[tuple[ModelRef, bool]]:
+        """Sonucu değerlendirebilecek modeller, sırayla: seçili dinleyici, Gemini, Codex, Claude. İkinci değer: sesi duyar mı."""
+        first, online = self.config().models.listener, self.connected()
+        refs = [first, *(ModelRef(provider=p) for p in routing.SHARED if p != first.provider and p in online)]
+        hears = [(r, self.config().privacy.cloud_audio and hasattr(self.providers[r.provider], "listen"))
+                 for r in refs if self.allowed(r.provider)]
+        return [(r, h) for r, h in hears if h or r.provider in online]
 
-    def _hearing(self, run: dict, reason: str, prompt: str, fill: Callable[[Path], None], deadline: float) -> str:
-        rid, ref, provider = run["id"], self.config().models.listener, self._ear()
-        if not provider:  # izin çalışma sırasında kapatılmış olabilir
-            raise ProviderError("Dinleme izni kapalı.")
-        if run["budget"]["max_calls"] - self.store.run(rid)["calls_used"] < 2:  # yanıt için de bir çağrı gerekir
+    def _ear(self) -> ModelRef | None:
+        """İzin varsa ses dinleyebilen ilk model."""
+        return next((r for r, hears in self._judges() if hears), None)
+
+    def _room(self, run: dict, deadline: float, calls: int = 2) -> float:
+        """Kalan süre; yanıt için de bir çağrı ayrılır."""
+        if run["budget"]["max_calls"] - self.store.run(run["id"])["calls_used"] < calls:
             raise BudgetExceeded("Model çağrısı sınırı yetmiyor.")
         left = min(120, deadline - time.monotonic())
         if left <= 0:
             raise BudgetExceeded("Süre sınırı doldu.")
-        tid = self.store.start_task(rid, "listener", ref.provider, ref.model or "varsayılan", prompts.VERSION,
-                                    reason, [])
-        self.store.emit(rid, "task.started", task_id=tid, role="listener", provider=ref.provider, model=ref.model,
-                        reason=reason)
-        t0, done, error = time.monotonic(), None, ""
+        return left
+
+    def _hearing(self, run: dict, reason: str, prompt: str, fill: Callable[[Path], None], deadline: float,
+                 ref: ModelRef | None = None) -> str:
+        ref = ref or self._ear()
+        if not ref or not self.config().privacy.cloud_audio:  # izin çalışma sırasında kapatılmış olabilir
+            raise ProviderError("Dinleme izni kapalı.")
+        left = self._room(run, deadline)
+        with tempfile.TemporaryDirectory(prefix="auralith-dinle-", ignore_cleanup_errors=True) as folder:
+            fill(Path(folder))
+            return self._call(run, "listener", ref, reason, [], lambda: self.providers[ref.provider].listen(
+                Path(folder), prompt, ref.model, left, self.cancels[run["id"]])).strip()
+
+    def _judge(self, run: dict, reason: str, prompt: str, files: list[str], fill: Callable[[Path], None],
+               deadline: float) -> tuple[str, bool]:
+        """Sesi duyan modele dinletir; olmazsa sıradaki model yerel ölçümden karar verir. İkinci değer: ses duyuldu mu."""
+        last: Exception | None = None
+        report = ""
+        for ref, hears in self._judges():
+            try:
+                if hears:
+                    return self._hearing(run, reason, prompts.HEAR.format(files=", ".join(files)) + prompt, fill, deadline, ref), True
+                if not report:
+                    with tempfile.TemporaryDirectory(prefix="auralith-olc-", ignore_cleanup_errors=True) as folder:
+                        fill(Path(folder))
+                        report = json.dumps({n: analysis.analyze(Path(folder) / n) for n in files}, ensure_ascii=False)
+                left, ask = self._room(run, deadline), prompts.MEASURED.format(report=report[:20_000]) + prompt
+                return self._call(run, "listener", ref, "Ölçüm değerlendiriliyor", [], lambda: self.providers[
+                    ref.provider].complete(ask, ref.model, left, self.cancels[run["id"]])).strip(), False
+            except ProviderCancelled:
+                raise
+            except ProviderError as e:
+                last = e
+        raise last or ProviderError("Sonucu değerlendirecek model yok.")
+
+    def _rhythm(self, run: dict, plan: Plan, spot: dict, snap: Snapshot, touched: dict[str, set[int]],
+                deadline: float) -> Callable[[], str]:
+        """Yazılan ritmi dinlemeyle aynı anda Claude'a denetletir. Dönen işlev düzeltilecekleri verir, sorun yoksa boş."""
+        ref, notes = ModelRef(provider="claude"), self.store.written_notes(run["project_id"]).get(spot.get("pattern"))
+        wrote = any(op.type == "write_notes" and op.notes for op in plan.proposal.operations)
+        if not wrote or not notes or not self.allowed("claude") or "claude" not in self.connected():
+            return lambda: ""
         try:
-            with tempfile.TemporaryDirectory(prefix="auralith-dinle-", ignore_cleanup_errors=True) as folder:
-                fill(Path(folder))
-                done = provider.listen(Path(folder), prompt, ref.model, left, self.cancels[rid])
-            return done.text.strip()
-        except ProviderError as e:
-            error = str(e)
-            raise
-        finally:
-            self.store.add_usage(rid, tid, ref.provider, ref.model or "varsayılan", done and done.input_tokens,
-                                 done and done.output_tokens, time.monotonic() - t0)
-            self.store.end_task(tid, "completed" if done else "failed", error)
-            self.store.emit(rid, "task.completed", task_id=tid, role="listener", provider=ref.provider, ok=bool(done),
-                            **({"message": error} if error else {}))
+            left = self._room(run, deadline, 4)  # dinleme, bu denetim, düzeltme ve bir yedek
+        except BudgetExceeded:
+            return lambda: ""
+        ask = prompts.RHYTHM.format(
+            request=run["prompt"][:500], bpm=snap.tempo_bpm, names=json.dumps({c.index: c.name for c in snap.channels}, ensure_ascii=False)[:3000],
+            changed=sorted(touched["channel"]),
+            notes=json.dumps({c: [[n["pitch"], n["start_beat"], n["length_beat"], n["velocity"]] for n in rows]
+                              for c, rows in notes.items()})[:20_000])
+        said: list[str] = []
+
+        def work() -> None:
+            try:
+                said.append(self._call(run, Role.RHYTHM, ref, "Ritim denetleniyor", [], lambda: self.providers["claude"].complete(
+                    ask, ref.model, left, self.cancels[run["id"]])))
+            except Exception as e:  # ikinci görüş yardımcıdır
+                log.info("ritim denetlenemedi: %s", e)
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+
+        def result() -> str:
+            thread.join(left + 5)
+            verdict, _, why = (said[0].strip() if said else "").partition("\n")
+            return _names(why.strip())[:800] if "DÜZELT" in verdict else ""
+        return result
 
     def attach(self, revision_id: str, source: Path) -> dict:
         """Kullanıcının FL'den dışa aktardığı WAV'ı arşive kopyalar; kaynağa dokunmaz."""

@@ -16,7 +16,7 @@ UNMUTE = {"summary": "Açar", "operations": [{"type": "set_mixer_mute", "track":
 
 def test_cancel_right_after_approve_is_not_lost(studio):
     st = studio(TEMPO)
-    run, e = st.run(), st.s.engine
+    run, e = st.ask(), st.s.engine
     real = e._spawn
 
     def spawn(rid, work):
@@ -102,7 +102,7 @@ def test_restored_backup_uses_its_own_notes_and_can_run_without_archive(studio, 
     st.http.put("/v1/config", json=cfg)
     note = tmp_path / "ozel/02-MusicKnowledge/n.md"
     note.write_text("ilk", encoding="utf-8")
-    st.decide(st.run())
+    st.decide(st.ask())
     archive = st.s.backup()
     note.write_text("sonraki", encoding="utf-8")
     home = tmp_path / "yeni"
@@ -127,7 +127,7 @@ def test_time_budget_covers_daw_work(studio, monkeypatch):
     st, shift = studio(two), [0.0]
     real = mod.time.monotonic
     monkeypatch.setattr(mod, "time", type("T", (), {"monotonic": staticmethod(lambda: real() + shift[0])}))
-    run = st.run(budget={"max_seconds": 30})
+    run = st.ask(budget={"max_seconds": 30})
     shift[0] = 3600  # onay beklemek bütçeden yemez
     st.s.daw.before_apply = lambda op: shift.__setitem__(0, shift[0] + 40)
     run = st.decide(run)
@@ -154,7 +154,7 @@ def test_silent_render_reaches_the_repair_turn(studio):
 
 def test_run_reports_its_own_result_revision(studio):
     st = studio(TEMPO)
-    run = st.decide(st.run())
+    run = st.decide(st.ask())
     assert run["result_revision_id"] == st.s.store.project(run["project_id"])["active_revision_id"]
     st.s.daw.state.channels[0].name = "elle"
     st.http.post("/v1/projects/sync", json={})
@@ -195,7 +195,7 @@ def test_update_and_new_run_exclude_each_other(studio, monkeypatch):
 
 def test_remaining_time_survives_restart(studio):
     st = studio(TEMPO)
-    run = st.run(budget={"max_seconds": 5})
+    run = st.ask(budget={"max_seconds": 5})
     with st.s.db.tx() as c:
         assert c.execute("SELECT seconds_left FROM runs").fetchone()[0] <= 5
         c.execute("UPDATE runs SET seconds_left=0")

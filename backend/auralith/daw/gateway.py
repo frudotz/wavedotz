@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core.contracts import Mode, Plan, Proposal, Scope, Snapshot, Support, new_id
+from ..core.contracts import Capability, Mode, Plan, Proposal, Risk, Scope, Snapshot, Support, new_id
 from ..core.errors import AuralithError, Conflict, Forbidden, Invalid, StaleRevision, Unavailable
 from ..storage.store import Store, snapshot_hash
 from . import ops
@@ -113,7 +113,11 @@ class Gateway:
         elif mode != Mode.READ_ONLY and any(self._hidden(snap, op) for op in proposal.operations):
             saved = json.dumps(self._note_digests(snap, proposal.operations), sort_keys=True)
         return Plan(id=new_id("plan"), run_id=run_id, base_revision=project["active_revision"], risk=risk,
-                    proposal=proposal, diff=diff, saved_state=saved, needs_approval=ops.needs_approval(risk, mode))
+                    proposal=proposal, diff=diff, saved_state=saved, needs_approval=self._ask(risk, mode))
+
+    def _ask(self, risk: Risk, mode: Mode) -> bool:
+        undo = self.capabilities().get("restore", Capability()).support in (Support.SUPPORTED, Support.PARTIAL)
+        return ops.needs_approval(risk, mode, undo)
 
     @staticmethod
     def _hidden(snap: Snapshot, op) -> bool:
@@ -218,7 +222,7 @@ class Gateway:
             state = self.store.snapshot(base["id"])
             # Plan saklanmış veriden geliyor: risk ve kapsam yazmadan hemen önce yeniden hesaplanır.
             risk, _, _ = ops.review(state, plan.proposal, scope, self.capabilities())
-            if ops.needs_approval(risk, mode) and not approved:
+            if self._ask(risk, mode) and not approved:
                 raise Forbidden("Bu değişiklik onay bekliyor.")
             if self.store.operation(f"{plan.id}:0"):
                 raise Conflict("Bu plan daha önce çalıştırıldı.")

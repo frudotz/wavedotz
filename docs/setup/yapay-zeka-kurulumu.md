@@ -27,6 +27,11 @@ Bu kılavuz, Auralith'i kullanıcı adına kuran yapay zekâ ajanı içindir. Ku
 
 Kurulumu çalıştırmadan önce bunları kullanıcıya bildirip **onay al**.
 
+Aynı anda **veri izinlerini sor**. Yanıtı kullanıcı verir; varsayım yapma, sormadan izin verme:
+1. Hangi yapay zekâlar isteğini, proje özetini ve notlarını işleyebilir: Antigravity (Google), Codex (OpenAI), Claude Code (Anthropic)? En az biri gerekir, biri yeterlidir.
+2. Antigravity kısa ses kayıtlarını dinleyebilir mi? (Kapalıysa ses yalnız bilgisayarda ölçülür.)
+3. Çözülemeyen hataların temizlenmiş analizi, kullanıcının GitHub hesabıyla projeye kendiliğinden yazılsın mı?
+
 FL Studio kapanırken kendi MIDI ayarını geri yazdığı için, kurulumdan önce **FL Studio kapalı olmalı**. Açıksa kullanıcıdan işini kaydedip kapatmasını iste.
 
 ## 2. Otomatik kurulumu çalıştır
@@ -34,8 +39,10 @@ FL Studio kapanırken kendi MIDI ayarını geri yazdığı için, kurulumdan ön
 Depo klasöründe:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto -Allow "agy,codex,claude" -AllowAudio -AllowReports
 ```
+
+`-Allow` listesine yalnız izin verilenleri yaz; 2. ve 3. soruya hayır dendiyse o parametreyi yazma. Kullanıcı yanıtlamadıysa üçünü de yazma, panel ilk açılışta sorar. Kurulum bitince panel açılır (`-NoOpen` ile açılmaz). Süre çoğunlukla internet hızına bağlıdır; bağımlılıklar yaklaşık yarım dakikada kurulur.
 
 Bu komutun sonunda çalışan `.venv\Scripts\auralith.exe --setup` şunları yapar:
 - Köprü betiklerini (`device_FLStudioMCP.py`, `ComposeWithLLM.pyscript`) kopyalar; var olan dosyaların yedeğini alır.

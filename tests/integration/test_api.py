@@ -24,7 +24,7 @@ def test_auth_host_origin_and_csp(studio):
 
 def test_plan_approval_apply_and_event_replay(studio):
     st = studio(TEMPO)
-    run = st.run()
+    run = st.ask()
     assert run["status"] == "awaiting_approval" and st.s.daw.state.tempo_bpm == 140
     run = st.decide(run)
     assert run["status"] == "done" and st.s.daw.state.tempo_bpm == 150
@@ -50,7 +50,7 @@ def test_read_only_never_writes(studio):
 
 def test_reject_and_double_decision(studio):
     st = studio(TEMPO)
-    waiting = st.run()
+    waiting = st.ask()
     assert st.decide(waiting, "reject")["status"] == "cancelled" and st.s.daw.writes == 0
     r = st.http.post(f"/v1/runs/{waiting['id']}/approve", json={
         "plan_id": waiting["plan"]["id"], "revision": 1, "decision": "approve"})
@@ -59,7 +59,7 @@ def test_reject_and_double_decision(studio):
 
 def test_manual_change_before_approval_blocks_plan(studio):
     st = studio(TEMPO)
-    run = st.run()
+    run = st.ask()
     st.s.daw.state.channels[0].volume = 0.1
     run = st.decide(run)
     assert run["status"] == "failed" and "değişti" in run["error"] and st.s.daw.writes == 0
@@ -141,7 +141,7 @@ def test_master_ab_and_restore(studio):
     assert m.status_code == 200, m.text
     gains = st.http.post("/v1/ab", json={"a_artifact_id": render["id"], "b_artifact_id": m.json()["id"]}).json()
     assert gains["a_gain_db"] <= 0 and gains["b_gain_db"] <= 0
-    st.decide(st.run())
+    st.decide(st.ask())
     assert st.http.post(f"/v1/revisions/{first}/restore", json={"confirm": False}).status_code == 403
     assert st.http.post(f"/v1/revisions/{first}/restore", json={"confirm": True}).status_code == 200
     assert st.s.daw.state.tempo_bpm == 140

@@ -54,5 +54,5 @@ def test_menu_opened_after_the_wait_does_not_lose_the_plan(studio):
         if len(tries) < 3:
             raise DawBusy("menü")
     st.s.daw.stage = stage
-    assert st.decide(st.run("hızlandır"))["status"] == "done"
+    assert st.decide(st.ask("hızlandır"))["status"] == "done"
     assert len(tries) == 3 and st.s.daw.state.tempo_bpm == 150

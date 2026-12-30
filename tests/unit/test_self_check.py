@@ -7,6 +7,7 @@ from auralith.core.config import Config
 from auralith.core.contracts import Role
 from auralith.orchestrator import routing
 from auralith.providers.base import Completion
+from auralith.providers.fake import FakeProvider
 
 NOTE = {"pitch": 60, "start_beat": 0, "length_beat": 1, "velocity": 0.8}
 
@@ -73,16 +74,62 @@ def test_fixing_stops_after_two_rounds_and_tells_the_user(hearing):
 def test_fix_outside_the_change_needs_approval(hearing):
     far = {"summary": "Hız", "operations": [{"type": "set_tempo", "bpm": 90}, *beat()["operations"]]}
     st = hearing(["KARAR: DÜZELT\nx"], beat(), far)
-    run = st.run("ritmi değiştir")
+    run = st.ask("ritmi değiştir")
     if run["status"] == "awaiting_approval" and len(st.model.prompts) == 1:
         run = st.decide(run)
     assert run["status"] == "awaiting_approval" and st.s.daw.state.tempo_bpm == 140
 
 
-def test_nothing_is_recorded_without_permission(hearing, monkeypatch):
-    st = hearing([], beat(), cloud=False)
-    monkeypatch.setattr(st.s.daw, "capture", lambda *a: pytest.fail("izinsiz kayıt"))
+def test_without_permission_no_sound_is_sent_and_measurements_decide(hearing):
+    st = hearing([], beat(), "KARAR: GEÇER\nSeviye yerinde.", cloud=False)
+    online(st)
     assert finish(st, st.run("ritmi değiştir"))["status"] == "done" and not st.seen
+    assert "cannot hear" in st.model.prompts[1] and '"yeni.wav"' in st.model.prompts[1]
+
+
+def online(st, *more):
+    """Durum denetimi arka planda döner; testte hepsi bağlı sayılır."""
+    st.s.engine.connected = lambda: ["agy", *more]
+
+
+def test_codex_judges_from_measurements_when_gemini_cannot_listen(studio):
+    from auralith.providers.base import ProviderError
+    codex = FakeProvider("KARAR: SOR\nSeviye düştü.", id="codex")
+    st = studio(beat(), codex=codex)
+    online(st, "codex")
+    cfg = st.http.get("/v1/config").json()
+    cfg["privacy"]["cloud_audio"] = True
+    assert st.http.put("/v1/config", json=cfg).status_code == 200
+
+    def broken(*a):
+        raise ProviderError("dinleyemedi")
+    st.model.listen = broken
+    st.s.engine.config().models.auto_share = False
+    run = st.run("ritmi değiştir")
+    assert "Seviye düştü." in run["summary"] and "integrated_lufs" in codex.prompts[0]
+
+
+def test_claude_checks_the_rhythm_while_gemini_listens(hearing):
+    st = hearing(["KARAR: GEÇER\nGüzel.", "KARAR: GEÇER\nGüzel."], beat(), beat(1.0))
+    claude = FakeProvider("KARAR: DÜZELT\nKick 2. vuruşta geç.", "KARAR: GEÇER", id="claude")
+    st.s.providers["claude"] = claude
+    online(st, "claude")
+    st.s.engine.config().models.auto_share = False
+    run = st.run("ritmi değiştir")
+    assert run["status"] == "done" and "Ritim: Kick 2. vuruşta geç." in st.model.prompts[1]
+    assert len(claude.prompts) == 2 and "BPM" in claude.prompts[0]
+
+
+def test_provider_without_permission_is_never_called(studio):
+    st = studio(beat(), claude=FakeProvider({"summary": "Claude yanıtı", "operations": []}, id="claude"))
+    st.model.cloud = st.s.providers["claude"].cloud = True
+    refused = st.http.post("/v1/runs", json={"prompt": "beat yap"})
+    assert refused.status_code == 403 and "izni vermedin" in refused.text
+    cfg = st.http.get("/v1/config").json()
+    cfg["privacy"]["consents"] = {"claude": True, "agy": False}
+    assert st.http.put("/v1/config", json=cfg).status_code == 200
+    assert st.run("beat yap")["summary"] == "Claude yanıtı" and not st.model.prompts  # tek modelle çalışır
+    assert st.http.post("/v1/runs", json={"prompt": "x", "provider": "agy"}).status_code == 403
 
 
 ALL = ["claude", "codex", "agy"]
@@ -91,6 +138,7 @@ ALL = ["claude", "codex", "agy"]
 @pytest.mark.parametrize("text,role,used,first", [
     ("karanlık bir beat yap", Role.PRODUCER, {}, "agy"), ("mix'i düzelt", Role.MIX, {}, "codex"),
     ("pattern 3'ü 17. ölçüye taşı", Role.PRODUCER, {}, "claude"), ("bu kiti yükle", Role.PRODUCER, {}, "claude"),
+    ("hi-hat ritmini sıklaştır", Role.PRODUCER, {}, "claude"), ("intro ve nakaratı diz", Role.PRODUCER, {}, "claude"),
     ("beat yap", Role.PRODUCER, {"agy": 9, "codex": 2, "claude": 5}, "codex")])
 def test_work_goes_to_its_owner_until_calls_drift_apart(text, role, used, first):
     order = routing.share(text, role, ALL, used)
@@ -114,8 +162,8 @@ def test_recent_calls_are_counted(studio):
 
 def test_model_sees_the_notes_it_wrote_until_they_are_undone(studio):
     st = studio(beat(0.77), {"summary": "Geri", "verdict": "undo", "operations": []}, {"summary": "x", "operations": []})
-    finish(st, st.run("ritim yaz"))
-    assert "geri alındı" in st.run("geri al")["summary"]
-    st.run("merhaba")
+    finish(st, st.ask("ritim yaz"))
+    assert "geri alındı" in st.ask("geri al")["summary"]
+    st.ask("merhaba")
     said = ["YAZDIĞIN NOTALAR (" in p for p in st.model.prompts]
     assert said == [False, True, False] and '{"1":{"0":[[60,0.0,1.0,0.77]]}}' in st.model.prompts[1]
