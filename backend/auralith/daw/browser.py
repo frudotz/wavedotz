@@ -269,7 +269,8 @@ class ChannelLoader:
                     now = self.call("channels.all")["channels"]
                 except DawDisconnected:
                     continue
-                if len(now) != len(before):
+                # kanal önce listeye girer, adını plugin yüklenince alır
+                if len(now) > len(before) + 1 or len(now) > len(before) and now[-1]["name"] == HELPER:
                     break
             if len(now) != len(before) + 1 or now[-1]["name"] != HELPER:
                 raise DawError("FL Studio yeni kanalı açmadı.")
