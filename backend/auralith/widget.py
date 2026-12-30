@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from bisect import bisect_right
 from ctypes import wintypes
 from pathlib import Path
 
@@ -25,9 +26,27 @@ FL_CLASS, BROWSER_CLASS = "TFruityLoopsMainForm", "Chrome_WidgetWin_1"
 SIZE, PANEL_W, PANEL_H = 48, 440, 760
 PAGE_CLASS, HIDE = "Chrome_RenderWidgetHostHWND", "Auralith gizle"  # HIDE: frame.js'in yazdığı başlık
 ICONS = (48, 60, 72, 96, 120, 144)  # %100-%300 ölçek
+# simgenin yüzleri, koyudan açığa; dosyalar mor çizilidir, öbür temalar style.css'teki --g4..--g1 tonlarını izler
+FACES = {
+    "mor": ("2e1a35", "5f4272", "8562a3", "b08cd9"),
+    "mavi": ("11243f", "25508f", "3f7fd0", "77afed"),
+    "kirmizi": ("3b1218", "8f2a35", "cf4a50", "ec8280"),
+    "yesil": ("10301f", "276b47", "3f9f68", "77cc99"),
+    "sari": ("35280b", "86651a", "c99a2b", "e8c45c"),
+    "kontrast": ("141414", "3a3a3a", "707070", "b4b4b4"),
+}
 TOPMOST, NOTOPMOST = -1, -2
 NOSIZE, NOMOVE, NOZORDER, NOACTIVATE = 1, 2, 4, 0x10
 FRAME = 0xC40000  # başlık çubuğu ve boyutlandırma kenarı
+
+
+def recolor(rgb: tuple[int, int, int], theme: str) -> tuple[int, int, int]:
+    """Mor simgenin bir noktasının seçili temadaki rengi; aydınlığa göre iki komşu tonun arasıdır. Beyaz çizgi beyaz kalır."""
+    old, new = ([tuple(bytes.fromhex(c)) for c in ("000000", *FACES[t], "ffffff")] for t in ("mor", theme))
+    light = [sum(c) for c in old]
+    i = min(bisect_right(light, sum(rgb)), len(light) - 1) - 1
+    k = (sum(rgb) - light[i]) / (light[i + 1] - light[i])
+    return tuple(round(a + (b - a) * k) for a, b in zip(new[i], new[i + 1]))
 
 
 def browser() -> Path | None:
@@ -183,7 +202,8 @@ class Widget:
         r.geometry(f"{self.side}x{self.side}+{x}+{y}")
         c = tkinter.Canvas(r, width=self.side, height=self.side, bg="#010203", highlightthickness=0, cursor="hand2")
         c.pack()
-        self._draw(c)
+        self.canvas, self.theme, self.config_at = c, None, 0
+        self._paint()
         c.bind("<ButtonPress-1>", self._press)
         c.bind("<B1-Motion>", self._drag)
         c.bind("<ButtonRelease-1>", self._release)
@@ -200,11 +220,43 @@ class Widget:
             self.toggle()
         r.after(200, self._tick)
 
-    def _draw(self, c) -> None:
+    def _paint(self) -> None:
+        """İkon, panelin kayıtlı temasıyla aynı renktedir; ayar değişince yeniden boyanır."""
+        try:
+            at = (self.home / "config.yaml").stat().st_mtime_ns
+        except OSError:
+            at = 1  # henüz ayar yok
+        if at == self.config_at:
+            return
+        import yaml  # bekçi de bu dosyayı yükler, hafif kalsın
+        self.config_at, theme = at, "mor"
+        try:
+            theme = yaml.safe_load((self.home / "config.yaml").read_text(encoding="utf-8"))["ui"]["theme"]
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+            pass
+        if theme not in FACES:
+            theme = "mor"
+        if theme != self.theme:
+            self.theme = theme
+            self._draw(theme)
+
+    def _draw(self, theme: str) -> None:
         import tkinter
         size = max((n for n in ICONS if n <= self.side), default=ICONS[0])
-        self.image = tkinter.PhotoImage(file=Path(__file__).with_name("icons") / f"{size}.png")  # Tk başvuru tutmaz
-        c.create_image(self.side // 2, self.side // 2, image=self.image)
+        image = tkinter.PhotoImage(file=Path(__file__).with_name("icons") / f"{size}.png")
+        if theme != "mor":
+            known: dict[tuple, str] = {}
+            for y in range(size):
+                for x in range(size):
+                    if image.transparency_get(x, y):
+                        continue
+                    rgb = image.get(x, y)
+                    if rgb not in known:
+                        known[rgb] = "#%02x%02x%02x" % recolor(rgb, theme)
+                    image.put(known[rgb], (x, y))
+        self.canvas.delete("all")
+        self.canvas.create_image(self.side // 2, self.side // 2, image=image)
+        self.image = image  # Tk başvuru tutmaz
 
     def _start_place(self) -> tuple[int, int]:
         try:
@@ -311,6 +363,7 @@ class Widget:
                 self._drop()  # tarayıcı açılamadı; sonraki tıklama yeniden denesin
         elif self.panel and not self._alive():  # kullanıcı pencereyi X ile kapattı
             self.panel, self.shown = None, False
+        self._paint()
         if self._asked():
             self.with_fl = False
             if not self.shown:
