@@ -1858,14 +1858,10 @@ pre {
   opacity: 1;
 }
 
-.composer:focus-within {
-  box-shadow: inset 0 2px var(--accent);
-}
-
 .composer-main {
   flex: 1;
   min-width: 0;
-  padding: 12px 4px 8px 22px;
+  padding: 14px 4px 8px 22px;
 }
 
 .composer-main .bar-select:first-child {
@@ -1879,6 +1875,7 @@ pre {
 
 .composer-controls {
   position: relative;
+  margin-top: 14px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
