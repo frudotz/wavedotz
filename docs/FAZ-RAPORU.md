@@ -25,7 +25,7 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | Ses seçerken adayları dinletme | SUPPORTED (izinle) | Gerçek FL ve Antigravity ile tek mesajdan geçti: 9 aday dinlendi; 3 ses, pattern, notalar ve seviyeler eklendi, 111 sn. `.wv` dinletilemez |
 | Eski ve yeni hâli karşılaştırıp düzeltme | SUPPORTED (izinle) | Gerçek FL'de ilk turda geçti; düzeltme turu ve kullanıcıya sorma yalnız otomatik testle sınandı |
 | İşleri üç modele dağıtma | SUPPORTED | Gerçek çalışmada Codex ve Claude planladı, Antigravity dinledi |
-| Açık projeye ses kanalı ekleme | PARTIAL (`cut_self` doğrulanmadı) | Arka arkaya iki sesle sürücü düzeyinde geçti; sohbetten uçtan uca denenmedi |
+| Açık projeye ses kanalı ekleme | PARTIAL ("Cut itself" hep açık gelir) | Sohbetten geçti. Kesme, kayıt ölçümüyle doğrulandı; kapalı istenince de açık geldi |
 | Playlist dizme | PARTIAL (proje yeniden yüklenir) | Bir şarkının kopyasında sohbetten geçti: 28 klip 15'e indi, diğer satırlar aynı kaldı, "geri al" önceki dizilişi getirdi |
 | Render | UNSUPPORTED (WAV elle eklenir) | Yok |
 
