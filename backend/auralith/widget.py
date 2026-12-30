@@ -37,17 +37,19 @@ def browser() -> Path | None:
     return None
 
 
-def spawn(home: Path) -> bool:
-    """İkonu başlatır; zaten açıksa ondan paneli göstermesini ister."""
+def spawn(home: Path, panel: bool = True) -> bool:
+    """İkonu başlatır; zaten açıksa ondan paneli göstermesini ister. `panel` kapalıysa yalnız ikon gelir."""
     if os.name != "nt" or not browser():
         return False
     try:
         import tkinter  # noqa: F401
     except ImportError:
         return False
-    (home / SHOW).touch()
+    if panel:
+        (home / SHOW).touch()
     exe = Path(sys.executable).with_name("pythonw.exe")
-    subprocess.Popen([str(exe if exe.is_file() else sys.executable), "-m", "auralith.widget", "--home", str(home)],
+    subprocess.Popen([str(exe if exe.is_file() else sys.executable), "-m", "auralith.widget", "--home", str(home),
+                      *([] if panel else ["--icon"])],
                      cwd=home, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      creationflags=subprocess.CREATE_NO_WINDOW)
     return True
@@ -116,14 +118,16 @@ class Windows:
 
 
 class Widget:
-    def __init__(self, home: Path, link: dict):
+    def __init__(self, home: Path, link: dict, panel: bool = True):
         import tkinter
         self.home, self.link, self.w = home, link, Windows()
         self.service: subprocess.Popen | None = None
         self.panel: int | None = None
         self.shown = False
         self.front: bool | None = None
-        self.hold = self.w.u.GetForegroundWindow()  # istenerek açıldı: kullanıcı başka pencereye geçene kadar üstte
+        self.with_fl = not panel  # FL ile kendiliğinden geldi, FL ile gider
+        # istenerek açıldıysa kullanıcı başka pencereye geçene kadar üstte
+        self.hold = self.w.u.GetForegroundWindow() if panel else None
         self.last_ping = self.last_check = time.monotonic()
         self.misses = 0
         self.side = round(SIZE * self.w.scale)
@@ -147,8 +151,9 @@ class Widget:
         self.icon = self.w.u.GetAncestor(wintypes.HWND(r.winfo_id()), 2)
         # tıklanınca FL'nin odağını almaz, görev çubuğunda görünmez
         self.w.u.SetWindowLongW(self.icon, -20, self.w.u.GetWindowLongW(self.icon, -20) | 0x08000000 | 0x80)
-        self.asked = self._asked()
-        self.toggle()
+        if self._asked() or panel:  # Başlat menüsünden açma isteği tam bu sırada gelmiş olabilir
+            self.with_fl = False
+            self.toggle()
         r.after(200, self._tick)
 
     def _draw(self, c) -> None:
@@ -219,11 +224,15 @@ class Widget:
         self.shown, self.front, self.hold = True, None, self.w.u.GetForegroundWindow()
 
     # --- döngü --------------------------------------------------------------------
-    def _asked(self) -> float:
+    def _asked(self) -> bool:
+        """Paneli gösterme isteği: dosya görülünce silinir. Eskisi, açılamamış bir denemeden kalmıştır."""
+        f = self.home / SHOW
         try:
-            return (self.home / SHOW).stat().st_mtime
+            fresh = time.time() - f.stat().st_mtime < 60
+            f.unlink()
+            return fresh
         except OSError:
-            return 0
+            return False
 
     def _tick(self) -> None:
         if read_link(self.home) != self.link:  # servis kapandı ya da yeniden başladı
@@ -231,7 +240,7 @@ class Widget:
         if time.monotonic() - self.last_check > 10:  # servis çöktüyse service.json geride kalır
             self.last_check = time.monotonic()
             self.misses = 0 if listening(self.link) else self.misses + 1
-            if self.misses == 3:
+            if self.misses == 3 or (self.with_fl and not self.shown and not self.w.fl()):
                 return self.close()
         if self.shown and not self.panel and self.service:
             self.panel = self.w.window_of(self.service.pid)
@@ -241,8 +250,8 @@ class Widget:
                 self._drop()  # tarayıcı açılamadı; sonraki tıklama yeniden denesin
         elif self.panel and not self._alive():  # kullanıcı pencereyi X ile kapattı
             self.panel, self.shown = None, False
-        if self._asked() != self.asked:
-            self.asked = self._asked()
+        if self._asked():
+            self.with_fl = False
             if not self.shown:
                 self.toggle()
         self._stack()
@@ -317,7 +326,9 @@ def ping(link: dict) -> None:
 def main() -> int:
     p = argparse.ArgumentParser(prog="auralith.widget")
     p.add_argument("--home", type=Path, required=True)
-    home = p.parse_args().home
+    p.add_argument("--icon", action="store_true", help="paneli açma, yalnız ikon")
+    a = p.parse_args()
+    home = a.home
     end = time.monotonic() + 5  # önceki servisin ikonu kapanıyor olabilir
     while not (held := lock(home, LOCK)):
         if time.monotonic() > end:
@@ -326,7 +337,7 @@ def main() -> int:
     try:
         link = read_link(home)
         if link:
-            Widget(home, link).root.mainloop()
+            Widget(home, link, not a.icon).root.mainloop()
     finally:
         held.close()
     return 0

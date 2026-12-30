@@ -250,3 +250,40 @@ def test_dirty_project_asks_the_user_to_save(studio, tmp_path, monkeypatch):
     monkeypatch.setattr(st.s.daw, "prepare", dirty)
     run = st.run("diz")
     assert run["status"] == "failed" and "kaydedilmemiş" in run["error"] and len(st.model.prompts) == 1
+
+
+def limited(st, **budget):
+    c = st.http.get("/v1/config").json()
+    c["execution"]["budget"].update(budget)
+    assert st.http.put("/v1/config", json=c).status_code == 200
+
+
+def test_listening_respects_the_run_budget(studio, monkeypatch):
+    st = studio(LISTEN, ANSWER)
+    allow(st)
+    st.model.listen = lambda *a: pytest.fail("çağrı sınırı aşıldı")
+    limited(st, max_calls=1)
+    monkeypatch.setattr(st.s.daw, "capture", lambda *a: pytest.fail("bütçesiz kayıt"))
+    assert st.run("mix nasıl")["status"] == "awaiting_human"
+
+
+def test_last_model_call_is_kept_for_the_answer(studio):
+    st = studio(LISTEN, ANSWER)
+    allow(st)
+    st.model.listen = lambda *a: pytest.fail("yanıt için çağrı kalmadı")
+    limited(st, max_calls=2)
+    assert st.run("mix nasıl")["status"] == "done"
+
+
+def test_another_project_is_never_recorded(studio, monkeypatch):
+    st = studio()
+    monkeypatch.setattr(st.s.daw, "capture", lambda *a: pytest.fail("yanlış proje çalındı"))
+    with pytest.raises(Conflict):
+        st.s.gateway.capture(5, 1, "p_baska")
+
+
+def test_model_history_has_file_names_without_folders():
+    from auralith.orchestrator.engine import _names
+    said = "Hazır: C:\\Users\\Ad Soyad\\Müzik\\a (Auralith 1).flp\n\nAç."
+    assert _names(said) == "Hazır: a (Auralith 1).flp\n\nAç."
+    assert _names("bas/kick oranı 1/2") == "bas/kick oranı 1/2"

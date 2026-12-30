@@ -1,9 +1,10 @@
+import os
 import socket
 from types import SimpleNamespace
 
 import pytest
 
-from auralith.widget import ICONS, NOTOPMOST, TOPMOST, Widget, listening, place
+from auralith.widget import ICONS, NOTOPMOST, SHOW, TOPMOST, Widget, listening, place
 
 
 def test_panel_opens_under_icon_and_stays_on_screen():
@@ -144,3 +145,40 @@ def test_browser_that_refuses_to_end_is_not_abandoned(widget, monkeypatch):
     widget.panel, widget.shown, widget.service.wait = None, False, slow
     widget.toggle()
     assert widget.service and not widget.shown
+
+
+@pytest.fixture
+def ticking(widget, monkeypatch):
+    """FL ile kendiliğinden gelmiş, paneli kapalı ikon."""
+    widget.closed = []
+    widget.home, widget.link, widget.panel, widget.shown = None, {}, None, False
+    widget.service, widget.with_fl, widget.misses, widget.last_check = None, True, 0, -100
+    widget.last_ping = float("inf")
+    widget.root = SimpleNamespace(destroy=lambda: widget.closed.append(1), after=lambda *_: None)
+    widget._asked = lambda: False
+    monkeypatch.setattr("auralith.widget.read_link", lambda _: widget.link)
+    monkeypatch.setattr("auralith.widget.listening", lambda _: True)
+    return widget
+
+
+def test_icon_that_came_with_fl_leaves_with_fl(ticking):
+    ticking._tick()
+    assert not ticking.closed and not ticking.shown
+    ticking.w.fl, ticking.last_check = lambda: None, -100
+    ticking._tick()
+    assert ticking.closed
+
+
+def test_icon_opened_from_the_start_menu_stays_without_fl(ticking):
+    ticking.w.fl, ticking.with_fl = lambda: None, False
+    ticking._tick()
+    assert not ticking.closed
+
+
+def test_open_request_is_seen_once_and_old_ones_are_ignored(widget, tmp_path):
+    widget.home, flag = tmp_path, tmp_path / SHOW
+    flag.touch()
+    assert widget._asked() and not flag.exists() and not widget._asked()
+    flag.touch()
+    os.utime(flag, (0, 0))
+    assert not widget._asked() and not flag.exists()

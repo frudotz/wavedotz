@@ -65,7 +65,7 @@ Run durumları: `queued, running, awaiting_approval, awaiting_human, done, faile
 
 Olay tipleri: `run.started, task.started, task.completed, plan.ready, approval.requested, approval.resolved,
 checkpoint.created, operation.applied, operation.failed, verify.completed, render.ready, analysis.ready,
-restore.completed, project.saved, file.ready, audio.capture, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
+restore.completed, project.saved, file.ready, audio.capture, memory.learned, manual_change.detected, budget.limit, run.completed, run.failed, run.cancelled`.
 `operation.applied`: `op, target, before, after`. `operation.failed`: `op, target, message`. `plan.ready`: `plan_id, risk`.
 Ölçüm sorunları `analysis.metrics.problems` içindedir.
 `file.ready`: ses ekleme ya da diziliş içeren plan yeni bir .flp'ye yazıldı; açık proje değişmez, revizyon açılmaz.

@@ -2,6 +2,7 @@ import {
   ApiError,
   PROTOCOL_VERSION,
   api,
+  configTag,
   getAuthToken,
   readTokenFromHash,
   setAuthToken,
@@ -22,6 +23,9 @@ import {
   formatVersionTag,
 } from "./sheets.js";
 import { streamRunEvents } from "./sse.js";
+import { applyTheme, assistantTitle, renderWelcome, restoreTheme } from "./theme.js";
+
+restoreTheme();
 
 const EXAMPLES = [
   "Projenin temposunu ve kanallarını özetle",
@@ -299,10 +303,12 @@ function updateHeader() {
   $("bridgeStatus").title = statusText;
   $("bridgeStatus").setAttribute("aria-label", statusText);
 
+  $("assistantName").textContent = assistantTitle(state.config?.ui?.producer_name);
   const titleEl = $("projectTitle");
   const revEl = $("projectRev");
   if (state.project) {
-    titleEl.textContent = state.project.title || "Adsız proje";
+    const title = state.project.title;
+    titleEl.textContent = !title ? "Adsız proje" : /projesi$/i.test(title) ? title : `${title} projesi`;
     revEl.textContent = `r${state.project.active_revision ?? 0}`;
     revEl.hidden = false;
     revEl.title = `Etkin revizyon: ${state.project.active_revision ?? 0}`;
@@ -881,6 +887,31 @@ async function refreshPendingProviders() {
   updateProviderControl();
 }
 
+function showWelcome(config) {
+  const section = $("welcome");
+  const close = () => {
+    section.close();
+    $("promptInput").focus();
+  };
+  section.addEventListener("cancel", () => applyTheme(state.config?.ui?.theme));
+  renderWelcome(section, {
+    config,
+    onSkip: () => {
+      applyTheme(config.ui?.theme);
+      close();
+    },
+    onSave: async (ui) => {
+      // Read again: the version tag travels with the object the API returned
+      const fresh = await api.getConfig();
+      const saved = await api.saveConfig({ ...fresh, ui: { ...fresh.ui, ...ui } }, configTag(fresh));
+      state.config = saved;
+      settingsCtrl.setConfig(saved);
+      updateHeader();
+      close();
+    },
+  });
+}
+
 async function bootstrap() {
   state.booting = true;
   state.protocolMismatch = null;
@@ -916,7 +947,9 @@ async function bootstrap() {
     state.capabilities = caps;
     state.config = config;
     if (config) {
+      applyTheme(config.ui?.theme);
       settingsCtrl.setConfig(config);
+      if (!config.ui?.producer_name) showWelcome(config);
       if (config.execution?.default_mode && MODE_LABELS[config.execution.default_mode]) {
         state.selectedMode = config.execution.default_mode;
       }
@@ -988,6 +1021,7 @@ const settingsCtrl = createSettingsController({
   getState: () => state,
   onConfigSaved: async (cfg) => {
     state.config = cfg;
+    applyTheme(cfg.ui?.theme);
     const [health, st, caps] = await Promise.all([
       api.health().catch(() => null),
       api.status().catch(() => null),

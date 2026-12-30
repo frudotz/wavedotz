@@ -52,9 +52,12 @@ def bind(port: int) -> socket.socket:
     return s
 
 
-def show(home: Path, link: dict, browser: bool) -> None:
-    """Küçük pencere ve ikon; kullanılamıyorsa ya da istenmişse normal tarayıcı sekmesi."""
+def show(home: Path, link: dict, browser: bool, icon: bool = False) -> None:
+    """Küçük pencere ve ikon; kullanılamıyorsa ya da istenmişse normal tarayıcı sekmesi. `icon`: yalnız ikon."""
     from . import widget
+    if icon:
+        widget.spawn(home, panel=False)
+        return
     try:
         if not browser and widget.spawn(home):
             return
@@ -63,14 +66,15 @@ def show(home: Path, link: dict, browser: bool) -> None:
     webbrowser.open(url(link))
 
 
-def serve(home: Path, port: int, open_panel: bool, idle_exit: bool, browser: bool = False) -> int:
+def serve(home: Path, port: int, open_panel: bool, idle_exit: bool, browser: bool = False,
+          icon: bool = False) -> int:
     held = lock(home)
     if held is None:
         for _ in range(20):
             link = alive(home)
             if link:
                 if open_panel:
-                    show(home, link, browser)
+                    show(home, link, browser, icon)
                 return 0
             time.sleep(0.5)
         print("Servis bu veri klasöründe zaten açık ama yanıt vermiyor.", file=sys.stderr)
@@ -103,7 +107,7 @@ def serve(home: Path, port: int, open_panel: bool, idle_exit: bool, browser: boo
             time.sleep(0.1)
         if open_panel:
             try:
-                show(home, link, browser)
+                show(home, link, browser, icon)
             except Exception:  # panel açılmasa da servis kapanışını izlemeye devam et
                 logging.exception("panel açılamadı")
         while not server.should_exit:
@@ -204,6 +208,45 @@ def bridge(action: str) -> int:
     return 0
 
 
+def setup(home: Path) -> int:
+    """Kurulumun geri kalanı: köprü, MIDI, ayar. Yeniden çalıştırmak zararsızdır."""
+    from .core import config as cfg
+    from .library import fl_paths
+    from .providers.cli import cli_providers
+    lines, fl = [], fl_paths.install_dir()
+    if fl:
+        lines.append(f"FL Studio: {fl}")
+        try:
+            from .daw import bridge as b
+            lines += [*b.install(), *b.connect()]
+            config = cfg.load(home)
+            if config.daw.adapter != "flmcp":
+                config.daw.adapter = "flmcp"
+                cfg.save(home, config)
+            lines.append("Auralith gerçek FL Studio bağlantısına ayarlandı.")
+        except (ImportError, RuntimeError, OSError) as e:
+            lines.append(f"YAPILACAK: köprü kurulamadı: {e}")
+    else:
+        lines.append("YAPILACAK: FL Studio kurulu değil; kurup bu komutu yeniden çalıştır. O zamana kadar deneme modu açılır.")
+    found = [p.status() for p in cli_providers(home).values()]
+    for p in found:
+        if p["installed"]:
+            lines.append(f"{p['label']}: " + ("giriş yapılmış" if p["signed_in"] else "kurulu, panelden giriş yap"))
+    if not any(p["installed"] and p["signed_in"] for p in found):
+        lines.append("YAPILACAK: Antigravity, Codex ya da Claude Code'dan birini kur ve giriş yap. Şarkıyı yalnız Antigravity dinleyebilir.")
+    print("\n".join(lines))
+    left = any(x.startswith("YAPILACAK") for x in lines)
+    print("Kurulum eksik: YAPILACAK satırlarını tamamla." if left else "HAZIR: Başlat menüsünden Auralith'i aç.")
+    return 2 if left else 0
+
+
+def opens_with_fl(home: Path) -> bool:
+    try:
+        return cfg_load(home).ui.open_with_fl
+    except (OSError, ValueError):
+        return False
+
+
 def url(link: dict) -> str:
     return f"http://127.0.0.1:{link['port']}/#t={link['token']}"
 
@@ -216,24 +259,30 @@ def main() -> int:
     p.add_argument("--port", type=int, default=PORT)
     p.add_argument("--no-open", action="store_true", help="paneli açma")
     p.add_argument("--browser", action="store_true", help="küçük pencere yerine tarayıcı sekmesi")
+    p.add_argument("--icon", action="store_true", help="yalnız sohbet balonunu göster; ayarda kapalıysa çık")
     p.add_argument("--keep-alive", action="store_true", help="boştayken kapanma")
     p.add_argument("--restore", type=Path, metavar="YEDEK.zip", help="yedeği geri yükle ve çık")
     p.add_argument("--bridge", choices=("install", "remove", "check"), help="FL Studio köprü betikleri")
+    p.add_argument("--setup", action="store_true", help="köprü, MIDI ve ayarları otomatik hazırla")
     p.add_argument("--version", action="version", version=__version__)
     a = p.parse_args()
     if a.home:
         os.environ["AURALITH_HOME"] = str(a.home.resolve())
+    if a.setup:
+        return setup(a.home.resolve() if a.home else data_dir())
     if a.bridge:
         return bridge(a.bridge)
     if a.restore:
         return restore(data_dir(), a.restore)
     home = data_dir()
+    if a.icon and not opens_with_fl(home):
+        return 0
     if auto_update(home, ["--port", str(a.port), *(["--no-open"] if a.no_open else []),
                           *(["--keep-alive"] if a.keep_alive else []),
-                          *(["--browser"] if a.browser else [])]):
+                          *(["--browser"] if a.browser else []), *(["--icon"] if a.icon else [])]):
         print("Yeni sürüm kuruluyor; Auralith birazdan kendiliğinden açılacak.")
         return 0
-    return serve(data_dir(), a.port, not a.no_open, not a.keep_alive, a.browser)
+    return serve(data_dir(), a.port, not a.no_open, not a.keep_alive, a.browser, a.icon)
 
 
 if __name__ == "__main__":

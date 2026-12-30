@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import tempfile
 import threading
@@ -33,12 +34,18 @@ class BudgetExceeded(Exception):
     pass
 
 
+def _names(text: str) -> str:
+    """Modele tam dosya yolu değil yalnız dosya adı gider; yol Windows kullanıcı adını içerebilir."""
+    return re.sub(r"(?:[A-Za-z]:|\\\\)[\\/][^\n]*[\\/]", "", text)
+
+
 class Engine:
     def __init__(self, store: Store, gateway: Gateway, providers: dict[str, Provider],
                  config: Callable[[], Config], memory: Callable[[str], list[MemoryHit]] = lambda q: [],
-                 library: Catalog | None = None):
+                 library: Catalog | None = None,
+                 learn: Callable[[dict, str, str], str | None] = lambda last, verdict, said: None):
         self.store, self.gateway, self.providers = store, gateway, providers
-        self.config, self.memory, self.library = config, memory, library
+        self.config, self.memory, self.library, self.learn = config, memory, library, learn
         self.cancels: dict[str, threading.Event] = {}  # çalışma bitene kadar aynı nesne
         self.lock = threading.RLock()  # durum geçişi ile iptal kararı birlikte
         self.retry_wait = 2.0
@@ -180,15 +187,18 @@ class Engine:
 
     def _history(self, run: dict) -> list[dict]:
         rows = [r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]][:4]
-        return [{"istek": r["prompt"][:500], "öneri": r["plan"]["proposal"]["summary"][:400] if r["plan"] else "",
+        return [{"istek": r["prompt"][:500],
+                 "öneri": _names(r["plan"]["proposal"]["summary"])[:400] if r["plan"] else "",
                  # hata metinleri yerel dosya yolu içerebilir; modele yalnız sonuç türü gider
-                 "sonuç": r["summary"][:400] if r["status"] == S.DONE else OUTCOME.get(r["status"], "")} for r in reversed(rows)]
+                 "sonuç": _names(r["summary"])[:400] if r["status"] == S.DONE else OUTCOME.get(r["status"], "")}
+                for r in reversed(rows)]
 
-    def _last_applied(self, run: dict) -> bool:
-        """Beğeni ancak bir önceki çalışma projeyi değiştirdiyse kaydetme sayılır."""
+    def _last_applied(self, run: dict) -> dict | None:
+        """Yorum ancak bir önceki çalışma projeyi değiştirdiyse o değişikliğe aittir."""
         last = next((r for r in self.store.runs(run["project_id"]) if r["id"] != run["id"]), None)
-        return bool(last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"]
-                    and not ops.file_plan(Plan.model_validate(last["plan"]).proposal))
+        done = last and last["status"] == S.DONE and last["plan"] and last["plan"]["proposal"]["operations"] \
+            and not ops.file_plan(Plan.model_validate(last["plan"]).proposal)
+        return last if done else None
 
     def _think(self, run: dict, feedback: str = "", metrics: dict | None = None,
                deadline: float | None = None) -> None:
@@ -221,7 +231,7 @@ class Engine:
                 proposal = prompts.parse(text)
                 if proposal.listen and not heard:  # çalışma başına bir kez
                     heard = True
-                    metrics, feedback = self._hear(run, proposal.listen, metrics)
+                    metrics, feedback = self._hear(run, proposal.listen, metrics, deadline)
                     project, snap, text = ask()
                     proposal = prompts.parse(text)
                 if self.library:
@@ -247,7 +257,12 @@ class Engine:
                                "İkinci görüş üzerine plan değişti, düzeltmeyi kontrol et: ") + x for x in asked])
         if self.cancels[rid].is_set():
             raise ProviderCancelled("Durduruldu.")
-        if plan.proposal.verdict == "liked" and req.mode != Mode.READ_ONLY and self._last_applied(run):
+        judged = self._last_applied(run) if plan.proposal.verdict else None
+        if judged:
+            learned = self.learn(judged, plan.proposal.verdict, req.prompt)
+            if learned:
+                self.store.emit(rid, "memory.learned", message=learned)
+        if judged and plan.proposal.verdict == "liked" and req.mode != Mode.READ_ONLY:
             try:
                 said = self.gateway.save(run["project_id"])
             except AuralithError as e:
@@ -339,17 +354,22 @@ class Engine:
         project, path = self.gateway.render(revision_id, timeout)
         return self.register(project["id"], revision_id, path, run_id)
 
-    def _hear(self, run: dict, want: ListenRequest, metrics: dict | None) -> tuple[dict | None, str]:
+    def _hear(self, run: dict, want: ListenRequest, metrics: dict | None,
+              deadline: float) -> tuple[dict | None, str]:
         """FL'yi kaydeder, ölçer ve izin varsa dinletir. Olmazsa model nedenini kullanıcıya söyler."""
         rid = run["id"]
+        if self.store.run(rid)["calls_used"] >= run["budget"]["max_calls"]:
+            raise BudgetExceeded("Model çağrısı sınırı doldu; şarkı dinlenmedi.")
+        if deadline - time.monotonic() < want.seconds + 5:
+            raise BudgetExceeded("Kalan süre şarkıyı dinlemeye yetmiyor.")
         self.store.emit(rid, "audio.capture",
                         message=f"Şarkı {want.start_bar}. ölçüden {want.seconds:.0f} sn dinleniyor.")
         try:
-            project, path, at = self.gateway.capture(want.seconds, want.start_bar)
+            project, path, at = self.gateway.capture(want.seconds, want.start_bar, run["project_id"])
+        except Conflict:
+            raise
         except AuralithError as e:
             return metrics, f"Şarkı dinlenemedi: {e} Kullanıcıya bunu söyle."
-        if project["id"] != run["project_id"]:
-            raise Conflict("FL Studio'da başka bir proje açık.")
         # Kayıt, Windows'un FL için ses düzeyinden geçer: mutlak seviye mix'i göstermez, tepe eşitlenir.
         x, sr = read_wav(path)
         x *= 0.89 / max(float(abs(x).max()), 1e-9)
@@ -357,17 +377,23 @@ class Engine:
         note = "Seviye eşitlendi: LUFS ve tepe mix'in gerçek seviyesi değildir"
         art = self.register(project["id"], project["active_revision_id"], path,
                             extra={"kayıt": {"başlangıç_ölçüsü": at, "saniye": want.seconds, "not": note}})
-        out = {**art["analysis"]["metrics"], "dinleme": self._listen(rid, x, sr)}
+        out = {**art["analysis"]["metrics"], "dinleme": self._listen(run, x, sr, deadline)}
         self.store.add_analysis(art["id"], analysis.ALGORITHM_VERSION, out)
         return out, ""
 
-    def _listen(self, rid: str, x, sr: int) -> str:
+    def _listen(self, run: dict, x, sr: int, deadline: float) -> str:
+        rid = run["id"]
         if not self.config().privacy.cloud_audio:
             return "Yapılmadı: kaydın yapay zekâya gönderilmesi kapalı. Kullanıcı Ayarlar > Gizlilik'ten açabilir."
         ref = self.config().models.listener
         provider = self.providers.get(ref.provider)
         if not hasattr(provider, "listen"):
             return "Yapılmadı: seçili dinleyici sağlayıcı ses dinleyemiyor."
+        if run["budget"]["max_calls"] - self.store.run(rid)["calls_used"] < 2:  # yanıt için de bir çağrı gerekir
+            return "Yapılmadı: model çağrısı sınırı yetmiyor; yalnız ölçüm var."
+        left = min(120, deadline - time.monotonic())
+        if left <= 0:
+            return "Yapılmadı: süre sınırı doldu; yalnız ölçüm var."
         tid = self.store.start_task(rid, "listener", ref.provider, ref.model or "varsayılan", prompts.VERSION,
                                     "Şarkı dinleniyor", [])
         self.store.emit(rid, "task.started", task_id=tid, role="listener", provider=ref.provider, model=ref.model,
@@ -376,7 +402,7 @@ class Engine:
         try:
             with tempfile.TemporaryDirectory(prefix="auralith-dinle-", ignore_cleanup_errors=True) as folder:
                 write_wav(Path(folder) / "mix.wav", x[:sr * LISTEN_SECONDS], sr)
-                done = provider.listen(Path(folder), prompts.LISTEN, ref.model, 120, self.cancels[rid])
+                done = provider.listen(Path(folder), prompts.LISTEN, ref.model, left, self.cancels[rid])
             return done.text.strip()[:1500]
         except ProviderCancelled:
             raise

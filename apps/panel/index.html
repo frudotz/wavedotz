@@ -15,7 +15,10 @@
       <span id="bridgeLabel" class="sr-only">Bağlanıyor</span>
     </div>
     <div class="project-head">
-      <h1 id="projectTitle">Bağlanıyor…</h1>
+      <div class="project-names">
+        <span id="assistantName" class="assistant-name">Auralith</span>
+        <h1 id="projectTitle">Bağlanıyor…</h1>
+      </div>
       <span id="projectRev" class="rev-pill" hidden></span>
     </div>
     <div class="header-actions">
@@ -51,6 +54,8 @@
     <span id="alertText"></span>
     <button id="alertRetryBtn" class="btn-secondary" type="button" hidden>Tekrar dene</button>
   </div>
+
+  <dialog id="welcome" class="welcome" aria-labelledby="welcomeTitle"></dialog>
 
   <form id="composer" class="composer">
     <div id="growWrap" class="grow-wrap" data-value="">
