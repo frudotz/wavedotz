@@ -1,6 +1,7 @@
 """Sample dizini ve plugin envanterinin canlı hâli: model istemine kısa liste, seçim denetimi, kit klasörü."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import shutil
@@ -11,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core.config import Config
-from ..core.contracts import Proposal, Role
+from ..core.contracts import Proposal, Role, new_id
 from ..core.errors import Conflict, Invalid, NotFound, Unavailable
 from . import fl_paths, plugins, samples
 
@@ -120,9 +121,20 @@ class Catalog:
     def effect(self, name: str) -> plugins.Plugin | None:
         return next((p for p in self.plugins() if p.kind == "effect" and p.name.casefold() == name.casefold()), None)
 
-    def effect_preset(self, name: str) -> Path | None:
-        p = self.effect(name)
-        return p.preset if p else None
+    def _record(self, preset: Path) -> str:
+        """Onaylanan kaydın yolu ve içeriği; aynı adlı başka plugin onun yerine geçemesin."""
+        f, root = preset.resolve(), self.database.resolve()
+        if not f.is_relative_to(root):
+            raise Invalid("Plugin kaydı FL veritabanının dışında.")
+        with open(f, "rb") as h:
+            return f"{f.relative_to(root).as_posix()}|{hashlib.file_digest(h, 'sha256').hexdigest()[:16]}"
+
+    def effect_preset(self, name: str, record: str) -> Path | None:
+        f = self.database / record.rpartition("|")[0]
+        try:
+            return f if record and f.is_file() and self._record(f) == record else None
+        except (Invalid, OSError):
+            return None
 
     # --- model ---------------------------------------------------------------
     def prompt(self, request: str, role: Role, seed: str) -> dict:
@@ -145,20 +157,26 @@ class Catalog:
                              for k, v in samples.suggest(found, request, seed).items()}
         return out
 
-    def check(self, proposal: Proposal) -> None:
+    def check(self, proposal: Proposal, offered: dict) -> None:
         """Modelin andığı ses ve pluginler gerçekten var mı; adları kendi kaydımızla yazar."""
         found = self._current()[1]
+        ids = {i for rows in offered.get("sesler", {}).values() for i in rows}
+        names = {n.casefold() for role in offered.get("efektler", {}).values() for rows in role.values() for n in rows}
         for pick in proposal.samples:
-            s = found.get(pick.id)
+            s = found.get(pick.id) if pick.id in ids else None
             if not s:
                 raise Invalid(f"'{pick.id}' kimlikli ses yok; yalnız SESLER listesindeki kimlikleri kullan.")
             pick.name = s.name[:300]
         for op in proposal.operations:
             if op.type == "load_effect":
-                p = self.effect(op.plugin)
+                p = self.effect(op.plugin) if op.plugin.casefold() in names else None
                 if not p:
                     raise Invalid(f"'{op.plugin}' adlı efekt kurulu değil; yalnız listedeki adları kullan.")
                 op.plugin = p.name
+                try:
+                    op.preset = self._record(p.preset)
+                except OSError as e:
+                    raise Invalid(f"'{p.name}' kaydı okunamadı.") from e
 
     # --- kit -------------------------------------------------------------------
     def make_kit(self, name: str, proposal: Proposal) -> dict:
@@ -168,10 +186,9 @@ class Catalog:
         files = [(self.file(p.id), p) for p in proposal.samples]
         if sum(f.stat().st_size for f, _ in files) > MAX_KIT_BYTES:
             raise Invalid("Seçilen sesler çok büyük.")
-        folder, temp = self.kits / name, self.kits / f"{name}.tmp"
+        folder, temp = self.kits / name, self.kits / f".{new_id('kit')}"
         try:
             if not folder.is_dir():
-                shutil.rmtree(temp, ignore_errors=True)
                 temp.mkdir(parents=True)
                 for n, (src, p) in enumerate(files, 1):
                     label = re.sub(r"[^\w \-]+", "", p.use).strip()[:30] or "Ses"
@@ -179,4 +196,5 @@ class Catalog:
                 temp.rename(folder)
             return {"path": str(folder), "files": sorted(f.name for f in folder.iterdir())}
         except OSError as e:
+            shutil.rmtree(temp, ignore_errors=True)  # adı bu çağrıya özel
             raise Unavailable(f"Kit klasörü hazırlanamadı: {e}") from e

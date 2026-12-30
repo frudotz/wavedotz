@@ -53,7 +53,7 @@ def schema(ops: list[str]) -> dict:
         kind = d["properties"].get("type", {}).get("const")
         if kind in ops or (name == "Note" and "write_notes" in ops):
             fields = {k: {x: y for x, y in v.items() if x not in ("title", "default")}
-                      for k, v in d["properties"].items()}
+                      for k, v in d["properties"].items() if k != "preset"}
             out[name] = {"properties": fields, "required": ["type", *d.get("required", [])] if kind else d["required"]}
     return out
 

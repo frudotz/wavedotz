@@ -35,8 +35,8 @@ from .base import DawDisconnected, DawError
 OK, PART, NO = Support.SUPPORTED, Support.PARTIAL, Support.UNSUPPORTED
 NOTE_EXTRA = ("velocity", "pan", "release", "fcut", "fres", "color", "pitchofs", "slide", "porta", "muted")
 LOST = re.compile(r"unavailable|status unknown|timed out|no response", re.I)
-NO_FILE = ("Açık projenin dosyası bulunamadı. Projeyi kaydet; yeni kaydedilmişse ya da aynı adda birden çok proje "
-           "varsa Ayarlar'dan proje dosyasının yolunu yaz.")
+NO_FILE = ("Açık projenin dosyası belirlenemedi. Yeni kaydedildiyse Ayarlar'dan yolunu yaz. Aynı adda başka projen "
+           "varsa FL açık olanın yolunu bildirmediği için projeyi farklı bir adla kaydet.")
 UNSAVED = "Projede kaydedilmemiş değişiklik var. FL Studio'da Ctrl+S ile kaydedip yeniden dene."
 READS = {"project.metadata", "mixer.snapshot", "channels.all", "patterns.list"}
 CAPS: dict[str, tuple[Support, str, str]] = {
@@ -136,8 +136,9 @@ class FlMcpDaw:
         self.project_file, self.window_name, self.find = project_file, window_name, find
         # son kontrol noktasından beri ezilen ham notalar ve yerlerine yazdıklarımızın özeti
         self._undo: list[list] = []
+        self._created: set[int] = set()  # son kontrol noktasından beri açtığımız patternler
         self.fl_dir = fl_dir or fl_paths.install_dir()
-        self.find_effect: Callable[[str], Path | None] = lambda name: None  # ad -> .fst (Services bağlar)
+        self.find_effect: Callable[[str, str], Path | None] = lambda name, record: None  # ad, kayıt -> .fst (Services bağlar)
         self.held: Any = None  # tek yazar kilidi (services.make_daw)
         self._open: str | None = None  # son okunan projenin dosya adı
         self._base: Path | None = None  # _undo'nun geçerli olduğu kopya
@@ -188,10 +189,13 @@ class FlMcpDaw:
             mix = self._call("mixer.snapshot")
             chans = self._call("channels.all")["channels"]
             pats = self._call("patterns.list")["patterns"]
+            last = self._call("project.metadata")  # okuma sürerken değişen ya da kirlenen proje temiz sayılmasın
+            if self.window_name() != self._open:
+                raise DawError("Okuma sırasında başka bir proje açıldı.")
         path = self._project_path()
         return Snapshot(
             title=path.stem if path else (self._open or ""), path=str(path) if path else None,
-            dirty=meta.get("has_unsaved_changes") is not False, tempo_bpm=round(meta["tempo"], 3),
+            dirty=any(m.get("has_unsaved_changes") is not False for m in (meta, last)), tempo_bpm=round(meta["tempo"], 3),
             channels=[ChannelState(index=c["index"], name=c["name"] or "", volume=_clamp(c["volume"], 0, 1, 0),
                                    pan=_clamp(c["pan"], -1, 1, 0), muted=bool(c["is_muted"]),
                                    mixer_track=max(0, c["fx_track"] or 0)) for c in chans],
@@ -207,10 +211,11 @@ class FlMcpDaw:
         name = self.window_name()
         if not name:
             return None
-        if self.project_file and self.project_file.name.casefold() == name.casefold() and self.project_file.is_file():
-            return self.project_file
-        hits = self.find(name)
-        return hits[0] if len(hits) == 1 else None
+        hits = {os.path.normcase(f): f for f in self.find(name)}
+        chosen = self.project_file
+        if chosen and chosen.name.casefold() == name.casefold() and chosen.is_file():
+            hits[os.path.normcase(chosen)] = chosen
+        return next(iter(hits.values())) if len(hits) == 1 else None  # FL tam yolu bildirmiyor
 
     def _same_project(self) -> None:
         name = self.window_name()
@@ -244,18 +249,21 @@ class FlMcpDaw:
                     self._call("mixer.setName", track=op.track, name=op.name)
                 case "create_pattern":
                     self._call("patterns.rename", index=op.pattern, name=op.name)
+                    self._created.add(op.pattern)
                 case "write_notes":
+                    if notes is None and op.pattern in self._created:
+                        notes = _digest([])  # yeni pattern hâlâ boş olmalı
                     return self._write_notes(op.pattern, op.channel, op.notes, notes)
                 case "load_effect":
-                    self._load_effect(op.track, op.plugin)
+                    return self._load_effect(op.track, op.plugin, op.preset)
                 case _:
                     raise DawError(f"Tanınmayan işlem: {op.type}")
         return None
 
-    def _load_effect(self, track: int, name: str) -> None:
-        preset = self.find_effect(name)
+    def _load_effect(self, track: int, name: str, record: str) -> str:
+        preset = self.find_effect(name, record)
         if not preset or not preset.is_file():
-            raise DawError(f"'{name}' FL'nin plugin veritabanında yok. FL'de Plugin Manager ile tara.")
+            raise DawError(f"'{name}' FL'nin plugin veritabanında yok ya da kaydı plandan sonra değişti. Yeniden iste.")
         if not self.fl_dir:
             raise DawError("FL Studio'nun kurulum klasörü bulunamadı.")
         if preset.drive.casefold() != self.fl_dir.drive.casefold():  # FL yalnız kendi sürücüsünden yükler
@@ -264,11 +272,15 @@ class FlMcpDaw:
                 raise DawError("Plugin veritabanı FL Studio'dan farklı bir sürücüde; efekti elle ekle.")
             shutil.copyfile(preset, copy)
             try:
-                self._call("mixer.loadEffect", track=track, preset=str(copy), fl_dir=str(self.fl_dir))
+                r = self._call("mixer.loadEffect", track=track, preset=str(copy), fl_dir=str(self.fl_dir))
             finally:
                 copy.unlink(missing_ok=True)
-            return
-        self._call("mixer.loadEffect", track=track, preset=str(preset), fl_dir=str(self.fl_dir))
+        else:
+            r = self._call("mixer.loadEffect", track=track, preset=str(preset), fl_dir=str(self.fl_dir))
+        loaded = r.get("loaded") or []
+        if len(loaded) != 1:
+            raise DawError(f"FL '{name}' yerine {len(loaded)} efekt bildirdi.")
+        return str(loaded[0]["name"])
 
     def _roll(self, pattern: int, channel: int, actions: list[dict]) -> list[dict]:
         """İşlemleri çalıştırır; hedefteki notaların ham durumunu (pan, renk, slide… dahil) döndürür."""
@@ -332,7 +344,6 @@ class FlMcpDaw:
                 {**{k: n[k] for k in NOTE_EXTRA if n.get(k) is not None}, "midi": n["midi"],
                  "time": n["time_quarters"], "duration": n["duration_quarters"]} for n in notes]}])
             actual = self._export(pattern, channel)
-            entry[3] = _digest(actual)
 
             def rows(ns: list[dict], keys: set[str]) -> list[dict]:
                 return [{"pitch": n["midi"], "start_beat": float(n["time_quarters"]),
@@ -344,6 +355,7 @@ class FlMcpDaw:
             wrong = ops.mismatches(rows(notes, keys), rows(actual, keys), "notes[]")
             if wrong:
                 raise DawError("Notalar beklendiği gibi yazılmadı: " + "; ".join(wrong[:3]))
+            entry[3] = _digest(actual)  # yalnız doğrulanan yazım geri alınabilir; fark kullanıcının notası olabilir
             return entry[3]
         finally:
             self._select(selected)  # seçim değişirse boş pattern listeden düşer ve elle değişiklik sanılır
@@ -370,6 +382,7 @@ class FlMcpDaw:
             os.replace(tmp, out)
             (target / "durum.json").write_text(snap.model_dump_json(), encoding="utf-8")
             self._undo.clear()
+            self._created.clear()
             self._base = out
             return out
 

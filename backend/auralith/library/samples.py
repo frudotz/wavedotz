@@ -85,6 +85,8 @@ def scan(root: Path, limit: int = MAX_FILES, stop=lambda: False) -> tuple[dict[s
         except OSError:
             continue
         for e in entries:
+            if stop():
+                break
             try:
                 if e.is_symlink() or e.is_junction():
                     continue
@@ -99,7 +101,7 @@ def scan(root: Path, limit: int = MAX_FILES, stop=lambda: False) -> tuple[dict[s
             if len(out) >= limit:
                 return out, True
             rel = prefix + e.name
-            sid = hashlib.blake2s(rel.casefold().encode("utf-8", "replace"), digest_size=6).hexdigest()
+            sid = hashlib.blake2s(f"{root}|{rel}".casefold().encode("utf-8", "replace"), digest_size=6).hexdigest()
             out[sid] = Sample(sid, rel, *classify(rel))
     return out, False
 

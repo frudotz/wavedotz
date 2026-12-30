@@ -147,12 +147,12 @@ class Gateway:
                 key = f"{plan.id}:{n}"
                 expected, d = ops.simulate(state, op)
                 self.store.journal(key, plan, n, d["before"])
-                error, actual = "", None
+                error, actual, written = "", None, None
                 try:
                     try:
                         target = f"{getattr(op, 'pattern', None)}:{getattr(op, 'channel', None)}"
                         written = self.daw.apply(op, notes.get(target))
-                        if written:
+                        if written and op.type == "write_notes":
                             notes[target] = written
                     except DawDisconnected:
                         raise
@@ -169,7 +169,7 @@ class Gateway:
                     self.store.journal_end(key, "unknown", error="proje değişti")
                     return Outcome("needs_human", base, done, "Çalışma sırasında başka bir proje açıldı ya da proje "
                                    "farklı kaydedildi; yazma durdu. Son işlemin sonucu bilinmiyor.")
-                expected = ops.settle(state, op, expected, actual)
+                expected = ops.settle(state, op, expected, actual, written)
                 wrong = ops.mismatches(expected, actual)
                 foreign = ops.foreign_changes(state, expected, actual)
                 if error or wrong or foreign:

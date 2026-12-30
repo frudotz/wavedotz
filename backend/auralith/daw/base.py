@@ -27,7 +27,8 @@ class DawAdapter(Protocol):
     def apply(self, op: Operation, notes: str | None = None) -> str | None:
         """Tek atomik işlem. Yapılamazsa DawError.
 
-        `notes`: ezilecek notaların beklenen özeti; tutmuyorsa yazmaz. Yazılan notaların özetini döndürür."""
+        `notes`: ezilecek notaların beklenen özeti; tutmuyorsa yazmaz. Yazılan notaların özetini,
+        efekt eklendiyse FL'deki adını döndürür."""
 
     def checkpoint(self, target: Path, expected: Snapshot) -> Path:
         """Geri dönülebilir kopyayı `target` klasörüne yazar, dosya yolunu döndürür.
