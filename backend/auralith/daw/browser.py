@@ -23,7 +23,7 @@ from .base import DawBusy, DawDisconnected, DawError
 
 FOLDER = Path("Audio") / "Recorded" / "Auralith"  # FL'nin arama dizinine giren kullanıcı klasörü
 HELPER = "auralithkanal"  # arama kutusu boşluk kabul etmez; ad başka hiçbir şeyle eşleşmemeli
-CHAR, KEYDOWN, KEYUP, LDOWN, LUP = 0x102, 0x100, 0x101, 0x201, 0x202
+CHAR, KEYDOWN, KEYUP, LDOWN, LUP, CLOSE = 0x102, 0x100, 0x101, 0x201, 0x202, 0x10
 DOWN, ENTER, ESC = 0x28, 0x0D, 0x1B
 RECENT = 13  # File menüsünde "Recent projects" altındaki ilk satırın sırası (26.2.3)
 
@@ -185,6 +185,16 @@ class Screen:
             self.press(menu, ESC)
         time.sleep(0.5)
         return False
+
+    def cancel_question(self) -> bool:
+        """FL'nin açtığı "Save changes?" sorusunu X ile (Cancel) kapatır; "Yes" yeni dosyayı eskisiyle ezerdi."""
+        main = self.u.FindWindowW("TFruityLoopsMainForm", None)
+        asked = [h for h in self._inside(None, "TMsgForm") if self._pid(h) == self._pid(main)]
+        for hwnd in asked:
+            self.u.PostMessageW(hwnd, CLOSE, 0, 0)
+        if asked:
+            time.sleep(1)
+        return bool(asked)
 
 
 class ChannelLoader:
