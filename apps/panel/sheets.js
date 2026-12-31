@@ -2911,7 +2911,7 @@ export function createSettingsController({
         el(
           "p",
           "small",
-          "Kayıtların, ayarların ve notların yedeklenir ve değişmez. Programda yaptığın yerel değişiklikler yeni sürümle birleştirilir; çakışma olursa güncelleme yapılmaz. Auralith kapanıp yeni sekmede açılır.",
+          "Kayıtların, ayarların ve notların yedeklenir ve değişmez. Programda yaptığın yerel değişiklikler yeni sürümle birleştirilir; çakışma olursa güncelleme yapılmaz. Wavedotz kapanıp yeni sekmede açılır.",
         ),
       );
       const confirmRow = el("div", "row");

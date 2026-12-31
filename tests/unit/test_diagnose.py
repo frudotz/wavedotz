@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from auralith.diagnose import Doctor, scrub
-from auralith.providers.fake import FakeProvider
+from wavedotz.diagnose import Doctor, scrub
+from wavedotz.providers.fake import FakeProvider
 
 TEMPO = {"summary": "Hız", "operations": [{"type": "set_tempo", "bpm": 150}]}
 FIXABLE = {"title": "Pencere açık", "cause": "Bir pencere yazmayı engelliyor.", "user_fixable": True, "fix": "Pencereyi kapat."}
@@ -25,7 +25,7 @@ def github(monkeypatch):
 
     def gh(*args, text=""):
         calls.append((args, text))
-        return {"auth": "", "issue": "" if args[1] == "list" else "https://github.com/frudotz/auralith/issues/7"}[args[0]]
+        return {"auth": "", "issue": "" if args[1] == "list" else "https://github.com/frudotz/wavedotz/issues/7"}[args[0]]
     monkeypatch.setattr(Doctor, "_gh", staticmethod(gh))
     return calls
 
@@ -81,7 +81,7 @@ def test_nothing_is_sent_without_permission_but_a_link_is_offered(studio, github
     st = studio(TEMPO, {**FIXABLE, "fix": ""})
     broken(st)
     [d] = said(st, st.run("hızlandır"))
-    assert d["url"].startswith("https://github.com/frudotz/auralith/issues/new?") and not github and "Ada" not in d["url"]
+    assert d["url"].startswith("https://github.com/frudotz/wavedotz/issues/new?") and not github and "Ada" not in d["url"]
 
 
 @pytest.mark.parametrize("message, cause", [
@@ -103,8 +103,8 @@ def test_bad_analysis_does_not_hide_the_error(studio, github):
 
 
 def test_setup_records_only_the_permissions_it_was_given(tmp_path):
-    from auralith.__main__ import allow as give
-    from auralith.core import config as cfg
+    from wavedotz.__main__ import allow as give
+    from wavedotz.core import config as cfg
     give(tmp_path, None, False, False)
     assert not (tmp_path / "config.yaml").exists()  # sorulmadıysa panel sorar
     give(tmp_path, "agy, claude", True, False)
@@ -117,14 +117,14 @@ def test_setup_records_only_the_permissions_it_was_given(tmp_path):
 @pytest.mark.skipif(__import__("os").name != "nt", reason="yalnız Windows")
 def test_ai_tools_get_the_real_folder_when_windows_redirects_it(tmp_path):
     import _winapi
-    from auralith.providers.cli import Claude
+    from wavedotz.providers.cli import Claude
     (tmp_path / "gercek").mkdir()
     _winapi.CreateJunction(str(tmp_path / "gercek"), str(tmp_path / "yonlenen"))
     assert Claude(tmp_path / "yonlenen").workdir() == (tmp_path / "gercek/work/claude").resolve()
 
 
 def test_broken_model_is_noticed_even_when_another_one_finishes_the_job(studio, github):
-    from auralith.providers.base import ProviderError
+    from wavedotz.providers.base import ProviderError
     st = studio(TEMPO, {**FIXABLE, "cause": "Araç klasörünü göremiyor.", "user_fixable": False},
                 claude=FakeProvider(ProviderError(r"Claude Code: can't access C:\Users\Ada\work"), id="claude"))
     st.s.engine.connected = lambda: ["agy", "claude"]

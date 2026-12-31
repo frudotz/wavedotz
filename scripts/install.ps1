@@ -1,4 +1,4 @@
-﻿# Auralith kurulumu: bağımlılıkları kilit dosyasından kurar, Başlat menüsüne kısayol ekler.
+﻿# Wavedotz kurulumu: bağımlılıkları kilit dosyasından kurar, Başlat menüsüne kısayol ekler.
 # FL Studio köprüsü için: -Bridge
 # Her şeyi kurup ayarlamak için: -Auto (eksikse uv ve loopMIDI'yi winget ile kurar; loopMIDI yönetici onayı isteyebilir)
 # Veri izinleri (sorulup öğrenildiyse): -Allow 'agy,codex,claude' -AllowAudio -AllowReports; verilmezse panel ilk açılışta sorar
@@ -32,29 +32,29 @@ if ($Auto -and -not (Get-Command uv -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw 'uv bulunamadı: https://docs.astral.sh/uv/' }
 uv sync --project $root --frozen --no-dev --extra fl --compile-bytecode
 if ($LASTEXITCODE) { throw 'Bağımlılıklar kurulamadı.' }
-$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $ShortcutFolder 'Auralith.lnk'))
-$lnk.TargetPath = Join-Path $root '.venv\Scripts\auralithw.exe'
+$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $ShortcutFolder 'Wavedotz.lnk'))
+$lnk.TargetPath = Join-Path $root '.venv\Scripts\wavedotzw.exe'
 $lnk.WorkingDirectory = $root
 $lnk.Save()
 # Bekçi: FL Studio açılınca sohbet balonunu getirir. Ayarlar > Görünüm'den kapatılır.
 $pythonw = Join-Path $root '.venv\Scripts\pythonw.exe'
-$watch = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $StartupFolder 'Auralith.lnk'))
+$watch = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $StartupFolder 'Wavedotz.lnk'))
 $watch.TargetPath = $pythonw
-$watch.Arguments = '-m auralith.watcher'
+$watch.Arguments = '-m wavedotz.watcher'
 $watch.WorkingDirectory = $root
 $watch.Save()
 if ($Auto) {
     if ($loopSetup) { Wait-Tool $loopSetup 'TobiasErichsen.loopMIDI' }
     $grants = @(if ($Allow) { '--allow', $Allow }) + @(if ($AllowAudio) { '--allow-audio' }) + @(if ($AllowReports) { '--allow-reports' })
-    & (Join-Path $root '.venv\Scripts\auralith.exe') --setup @grants
+    & (Join-Path $root '.venv\Scripts\wavedotz.exe') --setup @grants
     $code = $LASTEXITCODE
-    Start-Process $pythonw -ArgumentList '-m', 'auralith.watcher' -WorkingDirectory $root
-    if (-not $NoOpen -and $code -in 0, 2) { Start-Process (Join-Path $root '.venv\Scripts\auralithw.exe') -WorkingDirectory $root }
+    Start-Process $pythonw -ArgumentList '-m', 'wavedotz.watcher' -WorkingDirectory $root
+    if (-not $NoOpen -and $code -in 0, 2) { Start-Process (Join-Path $root '.venv\Scripts\wavedotzw.exe') -WorkingDirectory $root }
     Write-Output "Süre: $([int]$clock.Elapsed.TotalSeconds) sn"
     exit $code
 }
 if ($Bridge) {
-    & (Join-Path $root '.venv\Scripts\auralith.exe') --bridge install
+    & (Join-Path $root '.venv\Scripts\wavedotz.exe') --bridge install
     if ($LASTEXITCODE) { throw 'Köprü betikleri kopyalanamadı.' }
 }
-Write-Output "Kuruldu. Başlat menüsünden 'Auralith' ile aç."
+Write-Output "Kuruldu. Başlat menüsünden 'Wavedotz' ile aç."

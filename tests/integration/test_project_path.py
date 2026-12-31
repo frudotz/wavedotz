@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from auralith.orchestrator.engine import told_path
+from wavedotz.orchestrator.engine import told_path
 
 PLAN = json.dumps({"summary": "Tempo", "operations": [{"type": "set_tempo", "bpm": 150}]})
 CLIPS = json.dumps({"summary": "Diziliş", "operations": [

@@ -43,7 +43,7 @@ wheels = [
 ]
 
 [[package]]
-name = "auralith"
+name = "wavedotz"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

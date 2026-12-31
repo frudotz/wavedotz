@@ -1,9 +1,9 @@
 """Kullanıcı şarkıyı çalarken kanal eklenmez; durunca plan kendiliğinden uygulanır."""
 import pytest
 
-from auralith.core.contracts import Plan, Proposal, Risk
-from auralith.daw.base import DawBusy
-from auralith.orchestrator import engine
+from wavedotz.core.contracts import Plan, Proposal, Risk
+from wavedotz.daw.base import DawBusy
+from wavedotz.orchestrator import engine
 
 ADD = {"type": "add_sample_channel", "channel": 9, "sample": "x", "name": "Kick", "mixer_track": 1}
 

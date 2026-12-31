@@ -9,7 +9,7 @@ export const THEMES = [
   ["sari", "Sarı"],
   ["kontrast", "Koyu kontrast"],
 ];
-const KEY = "auralith.theme";
+const KEY = "wavedotz.theme";
 
 export function applyTheme(theme) {
   const known = THEMES.some(([id]) => id === theme) ? theme : "mor";
@@ -32,7 +32,7 @@ export function restoreTheme() {
 
 export function assistantTitle(name) {
   const clean = String(name || "").trim();
-  if (!clean) return "Auralith";
+  if (!clean) return "Wavedotz";
   const lower = clean.toLocaleLowerCase("tr");
   const vowels = lower.match(/[aeıioöuüâîû]/g);
   const last = vowels ? vowels[vowels.length - 1] : "i";

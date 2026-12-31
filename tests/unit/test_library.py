@@ -1,12 +1,12 @@
 import pytest
 
-from auralith.core.config import Config
-from auralith.core.contracts import Mode, Proposal, Risk, Role, Scope
-from auralith.core.errors import Invalid, NotFound, Unavailable
-from auralith.daw import ops
-from auralith.daw.fake import FakeDaw
-from auralith.library import plugins, samples
-from auralith.library.catalog import Catalog
+from wavedotz.core.config import Config
+from wavedotz.core.contracts import Mode, Proposal, Risk, Role, Scope
+from wavedotz.core.errors import Invalid, NotFound, Unavailable
+from wavedotz.daw import ops
+from wavedotz.daw.fake import FakeDaw
+from wavedotz.library import plugins, samples
+from wavedotz.library.catalog import Catalog
 
 
 @pytest.mark.parametrize("rel,kind", [

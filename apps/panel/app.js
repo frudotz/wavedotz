@@ -36,7 +36,7 @@ const EXAMPLES = [
   "Seçili pattern için 4 barlık bas hattı yaz",
 ];
 
-const SEEN_UPDATE_RESULT_KEY = "auralith.updateResultSeenAt";
+const SEEN_UPDATE_RESULT_KEY = "wavedotz.updateResultSeenAt";
 
 const state = {
   booting: true,
@@ -265,7 +265,7 @@ function enterUpdatingState(installRes) {
     el(
       "p",
       "updating-msg",
-      "Güncelleniyor. Auralith yeni sekmede açılacak, bu sekmeyi kapatabilirsin.",
+      "Güncelleniyor. Wavedotz yeni sekmede açılacak, bu sekmeyi kapatabilirsin.",
     ),
   );
   if (installRes?.backup) {

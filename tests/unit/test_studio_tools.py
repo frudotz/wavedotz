@@ -4,17 +4,17 @@ import threading
 import numpy as np
 import pytest
 
-from auralith.audio.mastering import PROFILES
-from auralith.audio.wav import write_wav
-from auralith.core.contracts import Proposal
-from auralith.core.errors import Conflict, Invalid
-from auralith.daw.base import DawError
-from auralith.daw.flmcp import FlMcpDaw
-from auralith.providers.base import Completion
-from auralith.providers.cli import Agy
+from wavedotz.audio.mastering import PROFILES
+from wavedotz.audio.wav import write_wav
+from wavedotz.core.contracts import Proposal
+from wavedotz.core.errors import Conflict, Invalid
+from wavedotz.daw.base import DawError
+from wavedotz.daw.flmcp import FlMcpDaw
+from wavedotz.providers.base import Completion
+from wavedotz.providers.cli import Agy
 
 pytest.importorskip("fl_studio_mcp")
-from auralith.daw import flp_file  # noqa: E402
+from wavedotz.daw import flp_file  # noqa: E402
 
 NOTE = {"pitch": 60, "start_beat": 1, "length_beat": 0.5}
 
@@ -238,8 +238,8 @@ def test_too_many_channels_or_effects_are_refused_whatever_the_model_says(studio
     add = [{"type": "add_sample_channel", "channel": 5 + i, "sample": "x", "name": "Ses", "mixer_track": 1}
            for i in range(17)]
     fx = [{"type": "load_effect", "track": 1, "plugin": "X"}] * 10
-    from auralith.core.contracts import Scope
-    from auralith.daw.ops import review
+    from wavedotz.core.contracts import Scope
+    from wavedotz.daw.ops import review
     st = studio()
     offline(st)
     for rows in (add, fx):
@@ -278,9 +278,9 @@ def test_another_project_is_never_recorded(studio, monkeypatch):
 
 
 def test_model_history_has_file_names_without_folders():
-    from auralith.orchestrator.engine import _names
-    said = "Hazır: C:\\Users\\Ad Soyad\\Müzik\\a (Auralith 1).flp\n\nAç."
-    assert _names(said) == "Hazır: a (Auralith 1).flp\n\nAç."
+    from wavedotz.orchestrator.engine import _names
+    said = "Hazır: C:\\Users\\Ad Soyad\\Müzik\\a (Wavedotz 1).flp\n\nAç."
+    assert _names(said) == "Hazır: a (Wavedotz 1).flp\n\nAç."
     assert _names("bas/kick oranı 1/2") == "bas/kick oranı 1/2"
 
 

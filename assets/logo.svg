@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 20 1800 625" role="img" aria-label="Auralith">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 20 1989 625" role="img" aria-label="Wavedotz">
 <path fill="#b08cd9" d="M333 40 139 188l201 87z"/>
 <path fill="#8562a3" d="m333 40 194 148-187 87z"/>
 <path fill="#5f4272" d="m527 188-45 292-142-205zM139 188l-19 229 220-142z"/>
 <path fill="#8562a3" d="m120 417 178 208 42-350z"/>
 <path fill="#2e1a35" d="M482 480 298 625l42-350z"/>
-<path fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" d="M172 322h66l43-109 52 217 48-151 33 48h61"/>
-<path fill="#2e1a35" fill-rule="evenodd" d="M587 420 665 255h32l80 165h-40l-56-122-56 122zM793 255h36v95c0 27 14 41 41 41s40-14 40-41v-95h36v92c0 48-28 75-76 75s-77-27-77-75zM981 255h89c35 0 56 23 56 56 0 27-16 46-41 53l42 56h-41l-42-52h-27v52h-36zm36 30v55h49c17 0 25-11 25-28 0-16-8-27-25-27zM1145 420l79-165h31l78 165h-39l-17-37h-77l-17 37zm94-122-30 64h59zM1358 255h35v134h86v31h-121zM1508 255h35v165h-35zM1573 255h138v31h-51v134h-36V286h-51zM1741 255h36v67h68v-67h36v165h-36v-68h-68v68h-36z"/>
+<g fill="#fff"><circle cx="223" cy="326" r="17"/><circle cx="273" cy="276" r="17"/><circle cx="273" cy="326" r="17"/><circle cx="273" cy="376" r="17"/><circle cx="323" cy="226" r="17"/><circle cx="323" cy="276" r="17"/><circle cx="323" cy="326" r="17"/><circle cx="323" cy="376" r="17"/><circle cx="323" cy="426" r="17"/><circle cx="373" cy="276" r="17"/><circle cx="373" cy="326" r="17"/><circle cx="373" cy="376" r="17"/><circle cx="423" cy="326" r="17"/></g>
+<path fill="#2e1a35" fill-rule="evenodd" d="M587 255h38l37 112 38-112h34l38 112 37-112h38l-58 165h-34l-38-111-38 111h-34zM847 420 925 255h32l80 165h-40l-56-122-56 122zM1023 255h40l55 122 55-122h40l-79 165h-32zM1227 255h126v31h-90v36h80v30h-80v37h92v31h-128zM1383 255h70c54 0 86 32 86 82s-32 83-86 83h-70zm36 31v103h33c32 0 50-19 50-52 0-32-18-51-50-51zM1646 251a87 87 0 1 0 0 174 87 87 0 0 0 0-174zm0 33a54 54 0 1 1 0 108 54 54 0 0 1 0-108zM1747 255h140v31h-52v134h-36V286h-52zM1905 255h142v27l-91 107h93v31h-146v-27l91-107h-89z"/>
+<circle cx="1646" cy="338" r="24" fill="#8562a3"/>
 </svg>

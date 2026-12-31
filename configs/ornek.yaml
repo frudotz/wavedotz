@@ -1,4 +1,4 @@
-# %LOCALAPPDATA%\Auralith\config.yaml. Boş model adı, aracın kendi varsayılanıdır.
+# %LOCALAPPDATA%\Wavedotz\config.yaml. Boş model adı, aracın kendi varsayılanıdır.
 models:
   producer: {provider: agy, model: ""}
   mix_engineer: {provider: codex, model: ""}

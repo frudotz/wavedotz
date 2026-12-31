@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from auralith import update
+from wavedotz import update
 
 
 def git(root, *a):
@@ -14,7 +14,7 @@ def git(root, *a):
 
 
 def write(root, version, **files):
-    p = root / "backend/auralith"
+    p = root / "backend/wavedotz"
     p.mkdir(parents=True, exist_ok=True)
     (p / "__init__.py").write_text(f'__version__ = "{version}"\n')
     for name, text in files.items():
@@ -170,7 +170,7 @@ def test_failed_switch_puts_back_only_our_files(repos, monkeypatch):
 
 @pytest.mark.parametrize("opens", [True, False])
 def test_success_is_recorded_only_after_the_service_answers(tmp_path, opens):
-    (tmp_path / "auralith.db").write_text("eski")
+    (tmp_path / "wavedotz.db").write_text("eski")
     started, undone = [], []
 
     class Service:
@@ -180,7 +180,7 @@ def test_success_is_recorded_only_after_the_service_answers(tmp_path, opens):
     def start(home, restart):
         started.append(restart)
         if len(started) == 1:
-            (tmp_path / "auralith.db").write_text("yeni şema")
+            (tmp_path / "wavedotz.db").write_text("yeni şema")
         return Service()
 
     def back_out(why, change):
@@ -190,13 +190,13 @@ def test_success_is_recorded_only_after_the_service_answers(tmp_path, opens):
                                   back_out=back_out, start=start, ready=lambda *a: opens)
     assert r["ok"] is opens and update.read_state(tmp_path)["result"]["ok"] is opens
     assert len(started) == (1 if opens else 2) and undone == ([] if opens else ["değişiklik"])
-    assert (tmp_path / "auralith.db").read_text() == ("yeni şema" if opens else "eski")
+    assert (tmp_path / "wavedotz.db").read_text() == ("yeni şema" if opens else "eski")
 
 
 def test_relative_home_becomes_absolute(tmp_path, monkeypatch):
-    from auralith.core.config import data_dir
+    from wavedotz.core.config import data_dir
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("AURALITH_HOME", "veri")
+    monkeypatch.setenv("WAVEDOTZ_HOME", "veri")
     assert data_dir() == tmp_path / "veri"
 
 
@@ -237,7 +237,7 @@ def test_failed_switch_keeps_head_and_files_together(repos, monkeypatch, case):
 
 
 def test_second_launch_does_not_start_a_second_install(tmp_path, monkeypatch):
-    from auralith import __main__ as cli
+    from wavedotz import __main__ as cli
     spawned = []
     (tmp_path / "config.yaml").write_text("updates: {auto_install: true}")
     update.write_state(tmp_path, latest="v9.0.0")
@@ -275,7 +275,7 @@ def test_running_git_command_stops_update(repos):
 
 
 def test_failed_start_of_installer_is_retried(tmp_path, monkeypatch):
-    from auralith import __main__ as cli
+    from wavedotz import __main__ as cli
     (tmp_path / "config.yaml").write_text("updates: {auto_install: true}")
     update.write_state(tmp_path, latest="v9.0.0")
     monkeypatch.setattr(update, "unsupported", lambda: "")
@@ -305,7 +305,7 @@ def test_staged_content_edited_again_during_switch_is_backed_up(repos, monkeypat
     monkeypatch.setattr(update.Repo, "_merge", merge)
     monkeypatch.setattr(update.Repo, "run", run)
     install(up, me)
-    ref = git(me, "for-each-ref", "--format=%(refname)", "refs/auralith/yedek/*-staged-*").splitlines()[0]
+    ref = git(me, "for-each-ref", "--format=%(refname)", "refs/wavedotz/yedek/*-staged-*").splitlines()[0]
     assert git(me, "show", f"{ref}:not.txt") == "v1" and (me / "not.txt").read_text(encoding="utf-8") == "v2"
 
 

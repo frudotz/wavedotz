@@ -4,14 +4,14 @@ import sqlite3
 
 import pytest
 
-from auralith.core.contracts import FeedbackIn, PreferenceScope
-from auralith.core.errors import Invalid, NotFound
-from auralith.memory.feedback import Feedback, record
-from auralith.memory.importer import create_project_card, scan
-from auralith.memory.index import Index
-from auralith.memory.preferences import Preferences
-from auralith.memory.vault import Vault, parse
-from auralith.storage.db import Database
+from wavedotz.core.contracts import FeedbackIn, PreferenceScope
+from wavedotz.core.errors import Invalid, NotFound
+from wavedotz.memory.feedback import Feedback, record
+from wavedotz.memory.importer import create_project_card, scan
+from wavedotz.memory.index import Index
+from wavedotz.memory.preferences import Preferences
+from wavedotz.memory.vault import Vault, parse
+from wavedotz.storage.db import Database
 
 
 @pytest.fixture

@@ -8,7 +8,7 @@ Windows 11, FL Studio 2026 26.2.3.5893, Python 3.13, köprü `flmcp-studio` 2.0.
 
 ## Kabiliyetler (gerçek FL)
 
-Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-12-30.
+Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `wavedotz-test` projesi, 2026-12-30.
 
 | Kabiliyet | Beklenen | Canlı kanıt |
 |---|---|---|
@@ -17,7 +17,7 @@ Canlı kanıt: `tests/e2e/test_real_fl.py`, boş `auralith-test` projesi, 2026-1
 | Nota yazma ve geri okuma | PARTIAL (FL penceresi açık olmalı) | Geçti. 11 kanallı şarkı kopyasında 4 kanala yazma, okuma ve temizleme elle çalıştırılan betikle geçti; aynı durumun `real_fl` testi henüz çalıştırılmadı |
 | Mixer'a efekt ekleme, ayarını değiştirme | Destekleniyor | Geçti (stock efektler). Harici VST denenmedi |
 | Enstrüman ekleme | PARTIAL (tarayıcı üzerinden) | Geçti (3x Osc). Harici VST denenmedi |
-| Son değişikliği canlı geri alma | PARTIAL (Auralith açık kaldığı sürece) | Enstrüman, ses, pattern, nota, efekt ve iki EQ ayarı tek planda eklendi, eksiksiz geri alındı |
+| Son değişikliği canlı geri alma | PARTIAL (Wavedotz açık kaldığı sürece) | Enstrüman, ses, pattern, nota, efekt ve iki EQ ayarı tek planda eklendi, eksiksiz geri alındı |
 | Kontrol noktası, alanların geri yazılması | PARTIAL (eski .flp yeniden yüklenir) | Geçti |
 | Beğenilince projeyi kaydetme | PARTIAL (eski dosya yedeklenir) | Gerçek bir şarkının kopyasında bir kez geçti; yedek eski dosyayla aynı çıktı |
 | Susturma, adlandırma, pattern oluşturma | SUPPORTED / PARTIAL | Yalnız taklit köprü |

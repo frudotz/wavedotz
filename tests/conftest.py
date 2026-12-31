@@ -3,10 +3,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from auralith.api.app import create_app
-from auralith.library.catalog import Catalog
-from auralith.providers.fake import FakeProvider
-from auralith.services import Services
+from wavedotz.api.app import create_app
+from wavedotz.library.catalog import Catalog
+from wavedotz.providers.fake import FakeProvider
+from wavedotz.services import Services
 
 TOKEN = "test-token"
 
@@ -20,7 +20,7 @@ class Studio:
         self.s.engine.retry_wait = 0.01
         self.s.engine.connected = lambda: []  # arka plandaki durum denetimi sonucu değiştirmesin
         self.http = TestClient(create_app(self.s, TOKEN), base_url="http://127.0.0.1",
-                               headers={"X-Auralith-Token": TOKEN})
+                               headers={"X-Wavedotz-Token": TOKEN})
 
     def run(self, prompt="Tempoyu değiştir", **body):
         r = self.http.post("/v1/runs", json={"prompt": prompt, **body})

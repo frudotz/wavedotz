@@ -1,5 +1,5 @@
 [project]
-name = "auralith"
+name = "wavedotz"
 dynamic = ["version"]
 description = "FL Studio için yerel, geri alınabilir ve ölçülebilir AI prodüksiyon asistanı"
 readme = "README.md"
@@ -21,11 +21,11 @@ dependencies = [
 fl = ["flmcp-studio==2.0.0"]
 
 [project.scripts]
-auralith = "auralith.__main__:main"
+wavedotz = "wavedotz.__main__:main"
 
 [project.gui-scripts]
 # Konsol penceresi açmadan başlatır (Başlat menüsü kısayolu)
-auralithw = "auralith.__main__:main"
+wavedotzw = "wavedotz.__main__:main"
 
 [dependency-groups]
 dev = ["pytest", "httpx"]
@@ -35,13 +35,13 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
-path = "backend/auralith/__init__.py"
+path = "backend/wavedotz/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["backend/auralith"]
+packages = ["backend/wavedotz"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"apps/panel" = "auralith/panel"
+"apps/panel" = "wavedotz/panel"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

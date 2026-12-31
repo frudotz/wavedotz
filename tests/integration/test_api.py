@@ -3,9 +3,9 @@ import threading
 
 import pytest
 
-from auralith.core.config import Config
-from auralith.providers.base import ProviderBusy, ProviderCancelled, ProviderError
-from auralith.providers.fake import FakeProvider
+from wavedotz.core.config import Config
+from wavedotz.providers.base import ProviderBusy, ProviderCancelled, ProviderError
+from wavedotz.providers.fake import FakeProvider
 
 TEMPO = {"summary": "Tempoyu 150 yapar", "operations": [{"type": "set_tempo", "bpm": 150}]}
 QUIET = {"summary": "Kick'i kısar", "operations": [{"type": "set_mixer_volume", "track": 1, "volume_db": -2}]}
@@ -13,8 +13,8 @@ QUIET = {"summary": "Kick'i kısar", "operations": [{"type": "set_mixer_volume",
 
 def test_auth_host_origin_and_csp(studio):
     c = studio().http
-    assert c.get("/v1/health", headers={"X-Auralith-Token": ""}).status_code == 200
-    r = c.get("/v1/status", headers={"X-Auralith-Token": "yanlış".encode()})
+    assert c.get("/v1/health", headers={"X-Wavedotz-Token": ""}).status_code == 200
+    r = c.get("/v1/status", headers={"X-Wavedotz-Token": "yanlış".encode()})
     assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized"
     assert c.get("/v1/health", headers={"Host": "evil.example"}).status_code == 403
     assert c.post("/v1/projects/sync", json={}, headers={"Origin": "http://evil.example"}).status_code == 403

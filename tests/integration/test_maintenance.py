@@ -5,11 +5,11 @@ import zipfile
 
 import pytest
 
-from auralith.core.errors import Invalid
-from auralith.providers.fake import FakeProvider
-from auralith.storage import maintenance
-from auralith.storage import store as store_mod
-from auralith.storage.db import Database
+from wavedotz.core.errors import Invalid
+from wavedotz.providers.fake import FakeProvider
+from wavedotz.storage import maintenance
+from wavedotz.storage import store as store_mod
+from wavedotz.storage.db import Database
 
 TEMPO = {"summary": "Tempoyu 150 yapar", "operations": [{"type": "set_tempo", "bpm": 150}]}
 FASTER = {"summary": "Tempoyu 160 yapar", "operations": [{"type": "set_tempo", "bpm": 160}]}
@@ -48,11 +48,11 @@ def test_backup_restores_records_notes_and_keeps_current_data(studio, tmp_path):
     note.write_text("sonraki", encoding="utf-8")
     home = tmp_path / "yeni"
     home.mkdir()
-    Database(home / "auralith.db").close()
+    Database(home / "wavedotz.db").close()
     aside = maintenance.restore(home, archive)
-    assert (aside / "auralith.db").is_file()
+    assert (aside / "wavedotz.db").is_file()
     assert (home / "ProducerVault/02-MusicKnowledge/not.md").read_text(encoding="utf-8") == "ilk"
-    db = Database(home / "auralith.db")
+    db = Database(home / "wavedotz.db")
     assert db.one("SELECT COUNT(*) FROM operations WHERE status='applied'")[0] == 1
     db.close()
 
@@ -60,19 +60,19 @@ def test_backup_restores_records_notes_and_keeps_current_data(studio, tmp_path):
 def test_hostile_or_broken_backup_changes_nothing(tmp_path):
     home = tmp_path / "h"
     home.mkdir()
-    (home / "auralith.db").write_bytes(b"mevcut")
-    for name, data in (("../kacak.md", b"x"), ("ProducerVault/../../kacak.md", b"x"), ("auralith.db", b"bozuk" * 200)):
+    (home / "wavedotz.db").write_bytes(b"mevcut")
+    for name, data in (("../kacak.md", b"x"), ("ProducerVault/../../kacak.md", b"x"), ("wavedotz.db", b"bozuk" * 200)):
         z = tmp_path / "y.zip"
         with zipfile.ZipFile(z, "w") as f:
             f.writestr(name, data)
         with pytest.raises(Invalid):
             maintenance.restore(home, z)
-    assert [p.name for p in home.iterdir()] == ["auralith.db"] and (home / "auralith.db").read_bytes() == b"mevcut"
+    assert [p.name for p in home.iterdir()] == ["wavedotz.db"] and (home / "wavedotz.db").read_bytes() == b"mevcut"
     assert not (tmp_path / "kacak.md").exists()
 
 
 def test_upgrade_keeps_a_copy(tmp_path, monkeypatch):
-    from auralith.storage import db as db_mod
+    from wavedotz.storage import db as db_mod
     folder = tmp_path / "m"
     folder.mkdir()
     (folder / "001_init.sql").write_text("SELECT 1;")
@@ -130,7 +130,7 @@ def test_project_card_needs_permission_and_never_changes_source(studio, tmp_path
 
 
 def test_update_endpoints_need_consent_and_an_idle_service(studio, monkeypatch):
-    from auralith import update
+    from wavedotz import update
     st, spawned = studio(TEMPO), []
     monkeypatch.setattr(update, "latest", lambda url=None: "v99.0.0")
     monkeypatch.setattr(update, "unsupported", lambda root=None: "")

@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 from scipy.io import wavfile
 
-from auralith.audio.analysis import analyze, problems
-from auralith.audio.loudness import measure, peaks
-from auralith.audio.wav import AudioError, read_wav, write_wav
+from wavedotz.audio.analysis import analyze, problems
+from wavedotz.audio.loudness import measure, peaks
+from wavedotz.audio.wav import AudioError, read_wav, write_wav
 
 
 @pytest.mark.parametrize("sr", [44100, 48000, 96000])

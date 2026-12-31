@@ -4,5 +4,5 @@
 <path fill="#5f4272" d="m527 188-45 292-142-205zM139 188l-19 229 220-142z"/>
 <path fill="#8562a3" d="m120 417 178 208 42-350z"/>
 <path fill="#2e1a35" d="M482 480 298 625l42-350z"/>
-<path fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" d="M172 322h66l43-109 52 217 48-151 33 48h61"/>
+<g fill="#fff"><circle cx="203" cy="326" r="25"/><circle cx="263" cy="266" r="25"/><circle cx="263" cy="326" r="25"/><circle cx="263" cy="386" r="25"/><circle cx="323" cy="206" r="25"/><circle cx="323" cy="266" r="25"/><circle cx="323" cy="326" r="25"/><circle cx="323" cy="386" r="25"/><circle cx="323" cy="446" r="25"/><circle cx="383" cy="266" r="25"/><circle cx="383" cy="326" r="25"/><circle cx="383" cy="386" r="25"/><circle cx="443" cy="326" r="25"/></g>
 </svg>

@@ -1,8 +1,8 @@
 """Eski projeler ve sohbet hafızası. Gerçek FL ya da FLP kullanılmaz."""
 from pathlib import Path
 
-from auralith.memory import evaluations, projects
-from auralith.memory.vault import Vault, parse
+from wavedotz.memory import evaluations, projects
+from wavedotz.memory.vault import Vault, parse
 
 
 def info(path: Path) -> dict:

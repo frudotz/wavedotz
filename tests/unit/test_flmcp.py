@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from auralith.core.contracts import Budget, Mode, Proposal, RunRequest, Scope
-from auralith.core.errors import Conflict, Invalid, StaleRevision, Unavailable
-from auralith.daw.base import DawDisconnected, DawError
-from auralith.daw.flmcp import UNSAVED, FlMcpDaw
-from auralith.daw.gateway import Gateway
-from auralith.storage.db import Database
-from auralith.storage.store import Store
+from wavedotz.core.contracts import Budget, Mode, Proposal, RunRequest, Scope
+from wavedotz.core.errors import Conflict, Invalid, StaleRevision, Unavailable
+from wavedotz.daw.base import DawDisconnected, DawError
+from wavedotz.daw.flmcp import UNSAVED, FlMcpDaw
+from wavedotz.daw.gateway import Gateway
+from wavedotz.storage.db import Database
+from wavedotz.storage.store import Store
 
 
 class Bridge:
@@ -241,7 +241,7 @@ def test_ambiguous_project_name_is_never_guessed(fl):
 def test_open_project_is_the_file_whose_content_matches(fl, monkeypatch):
     b, gw, flp = fl
     daw, looks = gw.daw, {}
-    monkeypatch.setattr("auralith.daw.flp_file.look", lambda path: looks[path])
+    monkeypatch.setattr("wavedotz.daw.flp_file.look", lambda path: looks[path])
     looks[flp] = (["Baska"], 0)
     live = daw.snapshot()
     names, tempo = [c.name for c in live.channels], live.tempo_bpm
@@ -275,7 +275,7 @@ def test_restart_with_unsaved_channels_keeps_the_known_file(fl, monkeypatch):
     twin.parent.mkdir()
     twin.write_bytes(b"FLhd")
     names = [c.name for c in daw.snapshot().channels]
-    monkeypatch.setattr("auralith.daw.flp_file.look", lambda path: (names if path == flp else ["Baska"], 120))
+    monkeypatch.setattr("wavedotz.daw.flp_file.look", lambda path: (names if path == flp else ["Baska"], 120))
     daw._proven, daw.project_file, daw.find = None, None, lambda name: [twin]  # servis yeniden başladı
     assert daw._project_path([*names, "Yeni"], 140, True) is None
     # kanallar değişince bir dakika beklemeden yeniden aranır
@@ -370,7 +370,7 @@ def test_old_revision_replaces_the_file_and_fl_reopens_it(fl):
     b, gw, flp = fl
     execute(gw, {"type": "set_tempo", "bpm": 150})
     first = gw.store.revision_no(gw.last_project, 1)
-    gw.daw._marks.clear()  # Auralith yeniden açıldı
+    gw.daw._marks.clear()  # Wavedotz yeniden açıldı
     seen = restarts(b, gw)
     with pytest.raises(Unavailable, match="kaydedilmemiş"):
         gw.restore(first["id"])
@@ -387,7 +387,7 @@ ARRANGE = {"type": "arrange_patterns", "clips": [{"pattern": 1, "track": 1, "sta
 
 @pytest.fixture
 def playlist(fl, monkeypatch):
-    from auralith.daw import flmcp
+    from wavedotz.daw import flmcp
     b, gw, flp = fl
     gw.daw.find_sample = lambda i: flp
     monkeypatch.setattr(flmcp.flp_file, "prepare", lambda src, out, *a, dry_run: dry_run or out.write_bytes(
@@ -408,7 +408,7 @@ def test_arrangement_saves_backs_up_and_reopens_the_same_file(playlist):
 
 
 def test_save_waits_while_fl_moves_the_old_file_away(fl, monkeypatch):
-    from auralith.daw import flmcp
+    from wavedotz.daw import flmcp
     b, gw, flp = fl
     b.dirty, real, seen = True, flmcp._trace, []
 
@@ -431,7 +431,7 @@ def test_menu_reload_needs_no_restart(playlist):
 
 @pytest.mark.parametrize("asks", [False, True])
 def test_reload_waits_for_the_menu_and_gives_up_on_a_question(fl, monkeypatch, asks):
-    from auralith.daw import flmcp
+    from wavedotz.daw import flmcp
     _, gw, flp = fl
     open_menus = [[1], [1], [], [], [], []]
 
@@ -445,7 +445,7 @@ def test_reload_waits_for_the_menu_and_gives_up_on_a_question(fl, monkeypatch, a
 
 
 def test_only_the_first_recent_project_row_is_accepted():
-    from auralith.daw.browser import under_header
+    from wavedotz.daw.browser import under_header
     menu = [1] * 60 + [5] + [1] * 20 + [7] * 14 + [1] * 60  # satırlar, ince ayraç, başlık şeridi, son projeler
 
     def lit(at):
@@ -474,7 +474,7 @@ def test_closed_fl_is_reported_and_the_arranged_file_stays(playlist):
 
 
 def test_unsaved_playlist_edits_are_kept_and_the_model_is_asked_again(playlist, monkeypatch):
-    from auralith.daw import flmcp
+    from wavedotz.daw import flmcp
     b, gw, flp = playlist
     b.dirty, seen = True, restarts(b, gw)
     monkeypatch.setattr(flmcp.flp_file, "layout", lambda path: {"playlist": {1: path.read_bytes()}})
@@ -560,13 +560,13 @@ def test_never_saved_revision_is_not_offered_as_a_file(fl):
     b, gw, flp = fl
     execute(gw, TEMPO)
     execute(gw, {"type": "set_tempo", "bpm": 155})
-    gw.daw._marks.clear()  # Auralith yeniden açıldı
+    gw.daw._marks.clear()  # Wavedotz yeniden açıldı
     with pytest.raises(Unavailable, match="hiç kaydedilmemişti"):
         gw.restore(gw.store.revision_no(gw.last_project, 2)["id"])
 
 
 @pytest.mark.parametrize("same_fl", [True, False])
-def test_undo_survives_a_restart_of_auralith_but_not_of_fl(fl, tmp_path, same_fl):
+def test_undo_survives_a_restart_of_wavedotz_but_not_of_fl(fl, tmp_path, same_fl):
     b, gw, flp = fl
     gw.daw.process = lambda: 7
     gw.daw.remember(tmp_path / "geri-alma.json")
@@ -876,7 +876,7 @@ class Loader:
         pass
 
     def load(self, preset):
-        self.b.ch.append(dict(index=len(self.b.ch), name="auralithkanal", volume=.78125, pan=0.0, is_muted=False,
+        self.b.ch.append(dict(index=len(self.b.ch), name="wavedotzkanal", volume=.78125, pan=0.0, is_muted=False,
                               fx_track=0, type=2, plugin=preset.decode()))
         self.b.log = [self.b.ch.pop]
 
@@ -1010,5 +1010,5 @@ def test_load_reply_and_project_must_agree(fx):
     ("Fruity Delay 3", "Fruity Delay", "Image-Line", False), ("Delay", "Delay Line", "Image-Line", False),
     ("Pro-Q 3", "Pro-Q 3 (FabFilter)", "FabFilter", True)])
 def test_only_the_vendor_may_differ_in_plugin_names(asked, shown, vendor, same):
-    from auralith.daw.ops import same_plugin
+    from wavedotz.daw.ops import same_plugin
     assert same_plugin(asked, shown, vendor) is same
