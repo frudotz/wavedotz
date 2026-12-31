@@ -565,6 +565,26 @@ def test_never_saved_revision_is_not_offered_as_a_file(fl):
         gw.restore(gw.store.revision_no(gw.last_project, 2)["id"])
 
 
+@pytest.mark.parametrize("same_fl", [True, False])
+def test_undo_survives_a_restart_of_auralith_but_not_of_fl(fl, tmp_path, same_fl):
+    b, gw, flp = fl
+    gw.daw.process = lambda: 7
+    gw.daw.remember(tmp_path / "geri-alma.json")
+    b.dirty = True
+    assert planned(gw, NOTES, TEMPO)().status == "applied" and b.notes[(1, 0)][0]["midi"] == 40
+    daw = FlMcpDaw(flp, b, b.roll, lambda: "sarki.flp", lambda name: [], roll_visible=lambda: b.roll_open)
+    daw.pause, daw.process = 0, lambda: 7 if same_fl else 8
+    daw.remember(tmp_path / "geri-alma.json")
+    again = Gateway(gw.store, daw)
+    if same_fl:
+        assert "geri alındı" in again.undo(gw.last_project, 1)
+        assert b.tempo == 140 and b.notes[(1, 0)][0]["midi"] == 36
+    else:
+        with pytest.raises(Unavailable, match="hiç kaydedilmemişti"):
+            again.undo(gw.last_project, 1)
+        assert b.tempo == 150
+
+
 def test_sleeping_script_is_woken_before_reporting_disconnected(fl):
     b, gw, _ = fl
     real = b.call

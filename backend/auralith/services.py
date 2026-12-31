@@ -85,6 +85,8 @@ class Services:
             self.daw.find_effect = self.library.effect_preset
         if hasattr(self.daw, "seen_before"):
             self.daw.seen_before = lambda: self.store.project_files(self.daw.name)
+        if hasattr(self.daw, "remember"):
+            self.daw.remember(home / "geri-alma.json")
         if hasattr(self.daw, "find_sample"):
             self.daw.find_sample = self.library.file
         self.open_folder: Callable[[str], None] = getattr(os, "startfile", lambda p: None)

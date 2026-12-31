@@ -219,15 +219,18 @@ class Engine:
         if not self.doctor or run["status"] not in ACTIVE or (cancel and cancel.is_set()) or _command(run["prompt"]):
             return
         try:
-            if technical:
-                steps = [f"{e.type} {e.data.get('message') or ''}".strip() for e in self.store.events(run_id)
+            events = self.store.events(run_id)
+            # İş başka modele geçip bitse de bozulan model sessiz kalmasın
+            silent = next((e.data["message"] for e in reversed(events)
+                           if e.type == "task.completed" and not e.data.get("ok") and e.data.get("message")), "")
+            said = self.doctor.worked(run) if status == S.DONE else None
+            if technical or (status == S.DONE and not said and silent):
+                steps = [f"{e.type} {e.data.get('message') or ''}".strip() for e in events
                          if e.type not in ("plan.ready", "beat.heard", "audio.heard", "memory.learned")]
 
                 def ask(prompt: str) -> str:
                     return self._complete(run, Role.DIAGNOSIS, "Sorunun nedeni araştırılıyor", prompt, [], time.monotonic() + 90)
-                said = self.doctor.failed(run, message, error, steps, None if isinstance(error, ProviderError) else ask)
-            else:
-                said = self.doctor.worked(run) if status == S.DONE else None
+                said = self.doctor.failed(run, message if technical else silent, error, steps, None if isinstance(error, ProviderError) else ask)
             if said:
                 self.store.emit(run_id, "diagnosis.ready", **said)
         except Exception:
