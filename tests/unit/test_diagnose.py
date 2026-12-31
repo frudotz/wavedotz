@@ -112,3 +112,12 @@ def test_setup_records_only_the_permissions_it_was_given(tmp_path):
     assert p.consents == {"agy": True, "codex": False, "claude": True} and p.cloud_audio and not p.error_reports
     with pytest.raises(ValueError):
         give(tmp_path, "gpt", False, False)
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="yalnız Windows")
+def test_ai_tools_get_the_real_folder_when_windows_redirects_it(tmp_path):
+    import _winapi
+    from auralith.providers.cli import Claude
+    (tmp_path / "gercek").mkdir()
+    _winapi.CreateJunction(str(tmp_path / "gercek"), str(tmp_path / "yonlenen"))
+    assert Claude(tmp_path / "yonlenen").workdir() == (tmp_path / "gercek/work/claude").resolve()

@@ -63,7 +63,7 @@ class CliProvider:
         """Boş klasör: CLI'lar proje dosyası ya da talimat bulmasın."""
         d = self.home / "work" / self.id
         d.mkdir(parents=True, exist_ok=True)
-        return d
+        return d.resolve()  # Microsoft Store Python'u AppData'yı yönlendirir; CLI yalnız gerçek yolu görür
 
     def env(self) -> dict[str, str]:
         return {k: v for k, v in os.environ.items() if k not in self.drop_env}
