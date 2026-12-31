@@ -2,12 +2,12 @@
 
 import pytest
 
-from auralith import locking
-from auralith.core.config import Config
-from auralith.core.errors import Conflict
-from auralith.providers.fake import FakeProvider
-from auralith.services import Services, make_daw
-from auralith.storage import maintenance
+from wavedotz import locking
+from wavedotz.core.config import Config
+from wavedotz.core.errors import Conflict
+from wavedotz.providers.fake import FakeProvider
+from wavedotz.services import Services, make_daw
+from wavedotz.storage import maintenance
 
 TEMPO = {"summary": "Tempoyu 150 yapar", "operations": [{"type": "set_tempo", "bpm": 150}]}
 MUTE = {"summary": "Susturur", "operations": [{"type": "set_mixer_mute", "track": 0, "muted": True}]}
@@ -49,10 +49,10 @@ def test_project_file_setting_reaches_the_adapter(studio, tmp_path):
 
 
 def test_only_one_service_may_drive_fl_studio(tmp_path, monkeypatch):
-    monkeypatch.setattr(locking, "FL_WRITER", "Local\\auralith-test")
+    monkeypatch.setattr(locking, "FL_WRITER", "Local\\wavedotz-test")
     held = locking.fl_writer()
     monkeypatch.setenv("TEMP", str(tmp_path))  # klasörler farklı olsa da kilit aynıdır
-    with pytest.raises(RuntimeError, match="başka bir Auralith"):
+    with pytest.raises(RuntimeError, match="başka bir Wavedotz"):
         make_daw(Config.model_validate({"daw": {"adapter": "flmcp"}}), tmp_path)
     held.close()
 
@@ -121,7 +121,7 @@ def test_restored_backup_uses_its_own_notes_and_can_run_without_archive(studio, 
 
 
 def test_time_budget_covers_daw_work(studio, monkeypatch):
-    from auralith.orchestrator import engine as mod
+    from wavedotz.orchestrator import engine as mod
     two = {"summary": "iki", "operations": [{"type": "set_tempo", "bpm": 150},
                                             {"type": "set_mixer_volume", "track": 1, "volume_db": -1}]}
     st, shift = studio(two), [0.0]
@@ -175,7 +175,7 @@ def test_cancel_before_the_worker_starts_is_not_lost(studio):
 
 
 def test_update_and_new_run_exclude_each_other(studio, monkeypatch):
-    from auralith import services, update
+    from wavedotz import services, update
     st, spawned = studio(TEMPO), []
     monkeypatch.setattr(update, "unsupported", lambda: "")
     monkeypatch.setattr(update, "available", lambda state: "v9.9.9")
@@ -250,7 +250,7 @@ def test_backup_with_empty_custom_vault_does_not_point_back(studio, tmp_path):
     archive, home = st.s.backup(), tmp_path / "yeni"
     home.mkdir()
     maintenance.restore(home, archive)
-    from auralith.core import config
+    from wavedotz.core import config
     assert config.load(home).vault_path is None
 
 

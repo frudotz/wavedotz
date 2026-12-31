@@ -4,9 +4,9 @@ import struct
 import pytest
 from fl_studio_mcp import flp_parser, flp_writer
 
-from auralith.core.contracts import Proposal, Scope
-from auralith.daw import browser, ops
-from auralith.daw.base import DawBusy, DawError
+from wavedotz.core.contracts import Proposal, Scope
+from wavedotz.daw import browser, ops
+from wavedotz.daw.base import DawBusy, DawError
 
 
 class FakeFL:
@@ -65,7 +65,7 @@ def test_two_channels_need_one_refresh_and_no_browsing(tmp_path):
     fl.channels[-1]["name"] = "Clap"
     run.load(b"iki")
     assert len(fl.channels) == 3 and fl.refreshed == 1 and fl.steps == 0 and fl.box == ""
-    assert [f.name for f in (tmp_path / browser.FOLDER).iterdir()] == ["auralithkanal.fst"] and run.file.read_bytes() == b"iki"
+    assert [f.name for f in (tmp_path / browser.FOLDER).iterdir()] == ["wavedotzkanal.fst"] and run.file.read_bytes() == b"iki"
 
 
 def test_text_left_in_the_search_box_is_cleared(tmp_path):
@@ -132,7 +132,7 @@ def test_adding_a_sound_edits_the_open_project_unless_the_playlist_changes():
 def test_script_menu_is_counted_from_the_end_whatever_the_mouse_points_at():
     from fl_studio_mcp import fl_windows
 
-    from auralith.daw.flmcp import _count_from_the_end
+    from wavedotz.daw.flmcp import _count_from_the_end
     up, end, enter, esc = browser.UP, browser.END, browser.ENTER, browser.ESC
     assert browser.from_the_end([up, up, up, enter]) == [end, up, up, enter]
     assert browser.from_the_end([up, enter]) == [end, enter] and browser.from_the_end([esc]) == [esc]

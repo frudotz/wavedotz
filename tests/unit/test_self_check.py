@@ -3,11 +3,11 @@ import json
 
 import pytest
 
-from auralith.core.config import Config
-from auralith.core.contracts import Role
-from auralith.orchestrator import routing
-from auralith.providers.base import Completion
-from auralith.providers.fake import FakeProvider
+from wavedotz.core.config import Config
+from wavedotz.core.contracts import Role
+from wavedotz.orchestrator import routing
+from wavedotz.providers.base import Completion
+from wavedotz.providers.fake import FakeProvider
 
 NOTE = {"pitch": 60, "start_beat": 0, "length_beat": 1, "velocity": 0.8}
 
@@ -93,7 +93,7 @@ def online(st, *more):
 
 
 def test_codex_judges_from_measurements_when_gemini_cannot_listen(studio):
-    from auralith.providers.base import ProviderError
+    from wavedotz.providers.base import ProviderError
     codex = FakeProvider("KARAR: SOR\nSeviye düştü.", id="codex")
     st = studio(beat(), codex=codex)
     online(st, "codex")

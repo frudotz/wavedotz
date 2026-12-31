@@ -2,13 +2,13 @@ import threading
 
 import pytest
 
-from auralith.core.contracts import Mode, Note, Plan, Proposal, Risk, RunRequest, Budget, Scope
-from auralith.core.errors import Conflict, Forbidden, Invalid, StaleRevision, Unavailable
-from auralith.daw.base import DawDisconnected, DawError
-from auralith.daw.fake import FakeDaw
-from auralith.daw.gateway import Gateway
-from auralith.storage.db import Database
-from auralith.storage.store import Store
+from wavedotz.core.contracts import Mode, Note, Plan, Proposal, Risk, RunRequest, Budget, Scope
+from wavedotz.core.errors import Conflict, Forbidden, Invalid, StaleRevision, Unavailable
+from wavedotz.daw.base import DawDisconnected, DawError
+from wavedotz.daw.fake import FakeDaw
+from wavedotz.daw.gateway import Gateway
+from wavedotz.storage.db import Database
+from wavedotz.storage.store import Store
 
 
 @pytest.fixture

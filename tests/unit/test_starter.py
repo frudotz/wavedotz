@@ -1,8 +1,8 @@
 import pytest
 
-from auralith.core.config import Ui
-from auralith.memory import starter
-from auralith.memory.vault import Vault
+from wavedotz.core.config import Ui
+from wavedotz.memory import starter
+from wavedotz.memory.vault import Vault
 
 
 @pytest.fixture

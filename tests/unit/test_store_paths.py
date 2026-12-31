@@ -2,9 +2,9 @@ import os
 
 import pytest
 
-from auralith.core.errors import NotFound
-from auralith.storage.db import Database
-from auralith.storage.store import Store
+from wavedotz.core.errors import NotFound
+from wavedotz.storage.db import Database
+from wavedotz.storage.store import Store
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows")

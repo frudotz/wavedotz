@@ -2,7 +2,7 @@
 // widget.py watches the title for HIDE.
 import { $ } from "./dom.js";
 
-const HIDE = "Auralith gizle";
+const HIDE = "Wavedotz gizle";
 
 function follow(handle, begin) {
   handle.addEventListener("pointerdown", (ev) => {
@@ -36,7 +36,7 @@ export function setupFrame() {
   $("hideBtn").addEventListener("click", () => {
     document.title = HIDE;
     setTimeout(() => {
-      document.title = "Auralith";
+      document.title = "Wavedotz";
     }, 1000);
   });
 }

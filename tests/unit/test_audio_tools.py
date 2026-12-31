@@ -1,14 +1,14 @@
 import numpy as np
 import pytest
 
-from auralith.audio.ab import match_gains
-from auralith.audio.analysis import analyze
-from auralith.audio.masking import masking_candidates
-from auralith.audio.mastering import DeliveryProfile, master
-from auralith.audio.midi import export_midi, import_midi, validate_notes
-from auralith.audio.render_qa import check_render
-from auralith.audio.wav import write_wav
-from auralith.core.contracts import Note
+from wavedotz.audio.ab import match_gains
+from wavedotz.audio.analysis import analyze
+from wavedotz.audio.masking import masking_candidates
+from wavedotz.audio.mastering import DeliveryProfile, master
+from wavedotz.audio.midi import export_midi, import_midi, validate_notes
+from wavedotz.audio.render_qa import check_render
+from wavedotz.audio.wav import write_wav
+from wavedotz.core.contracts import Note
 
 
 def test_render(tmp_path):

@@ -1,11 +1,11 @@
-# Auralith
+# Wavedotz
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img src="assets/logo.svg" width="360" alt="Auralith logosu: içinden ses dalgası geçen mor kristal">
+  <img src="assets/logo.svg" width="360" alt="Wavedotz logosu: üstünde noktalı ses dalgası olan mor kristal">
 </picture>
 
-FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini yazarsın, model bir değişiklik planı önerir, Auralith planı denetler, projeyi yedekleyip uygular ve sonucu FL Studio'dan geri okuyarak doğrular.
+FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini yazarsın, model bir değişiklik planı önerir, Wavedotz planı denetler, projeyi yedekleyip uygular ve sonucu FL Studio'dan geri okuyarak doğrular.
 
 - Ayarlar → Ses kütüphanesi → Projeler konumu ile eski FLP’lerini özetle. `feedback: …` yorumların ve çalışma günlüklerin Obsidian’a yazılır.
 - Model FL Studio'ya doğrudan yazamaz. Yalnız tanımlı işlemlerden oluşan bir plan önerir.
@@ -23,8 +23,8 @@ FL Studio için yerel çalışan yapay zeka prodüksiyon asistanı. İsteğini y
 Windows 11, [git](https://git-scm.com) ve en az bir model aracı (Antigravity, Codex veya Claude Code) gerekir. Önerilen yol otomatik kurulumdur; eksikse `uv` ve `loopMIDI`'yi `winget` ile kurar, FL Studio köprüsünü ve MIDI ayarını hazırlar (FL Studio kapalı olmalı).
 
 ```powershell
-git clone https://github.com/frudotz/auralith
-cd auralith
+git clone https://github.com/frudotz/wavedotz
+cd wavedotz
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 ```
 
@@ -32,7 +32,7 @@ Kurulumu bir yapay zekâ ajanına yaptırıyorsan şu kılavuzu ver: [Yapay zek�
 
 Yalnız deneme moduyla (FL Studio'ya dokunmadan, kurulu [uv](https://docs.astral.sh/uv/) ile) kurmak için `-Auto` olmadan `scripts\install.ps1` çalıştır. Elle köprü kurulumu: [FL Studio kurulumu](docs/setup/fl-studio.md).
 
-Başlat menüsünden **Auralith** ile aç (FL Studio açılınca sohbet balonu kendiliğinden de gelir). Kullanım: [kılavuz](docs/setup/kullanim.md). Kaldırma: `scripts\uninstall.ps1` (kayıtların, notların ve FL projelerin silinmez).
+Başlat menüsünden **Wavedotz** ile aç (FL Studio açılınca sohbet balonu kendiliğinden de gelir). Kullanım: [kılavuz](docs/setup/kullanim.md). Kaldırma: `scripts\uninstall.ps1` (kayıtların, notların ve FL projelerin silinmez).
 
 Yeni sürümler panelden kurulur (**Ayarlar > Sürüm**). Notların, kayıtların ve kodda yaptığın değişiklikler korunur.
 
@@ -41,7 +41,7 @@ Yeni sürümler panelden kurulur (**Ayarlar > Sürüm**). Notların, kayıtları
 ```powershell
 uv sync --extra fl
 uv run pytest
-uv run auralith --home .\data --keep-alive
+uv run wavedotz --home .\data --keep-alive
 ```
 
 [API](docs/API.md) · [Mimari kararlar](docs/ADR) · [Sorun giderme](docs/runbooks/sorun-giderme.md) · [Ajan kuralları](AGENTS.md)
@@ -63,7 +63,7 @@ uv run auralith --home .\data --keep-alive
 | [SQLite](https://sqlite.org) | Kayıtlar ve arama | Kamu malı |
 | [pytest](https://github.com/pytest-dev/pytest), [HTTPX](https://github.com/encode/httpx), [Playwright MCP](https://github.com/microsoft/playwright-mcp), [uv](https://github.com/astral-sh/uv) | Test ve geliştirme | Kendi lisansları |
 
-FL Studio, Image-Line'ın ürünüdür. Auralith'in Image-Line ile bağlantısı yoktur. [T3 Code](https://t3.codes) ile geliştirildi.
+FL Studio, Image-Line'ın ürünüdür. Wavedotz'un Image-Line ile bağlantısı yoktur. [T3 Code](https://t3.codes) ile geliştirildi.
 
 ## Teşekkür
 

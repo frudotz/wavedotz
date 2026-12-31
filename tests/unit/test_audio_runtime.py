@@ -2,8 +2,8 @@ import time
 
 import numpy as np
 
-from auralith.audio.analysis import analyze
-from auralith.audio.wav import write_wav
+from wavedotz.audio.analysis import analyze
+from wavedotz.audio.wav import write_wav
 
 
 def test_audio_runtime(tmp_path):

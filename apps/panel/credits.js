@@ -61,5 +61,5 @@ export const CREDITS = {
       ],
     },
   ],
-  closing: "FL Studio, Image-Line'ın ürünüdür. Auralith'in Image-Line ile bağlantısı yoktur.",
+  closing: "FL Studio, Image-Line'ın ürünüdür. Wavedotz'un Image-Line ile bağlantısı yoktur.",
 };

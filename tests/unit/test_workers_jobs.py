@@ -3,14 +3,14 @@ from datetime import date, datetime
 from pathlib import Path
 from threading import Barrier, Event
 
-from auralith.memory.index import Index
-from auralith.memory.preferences import Preferences
-from auralith.memory.vault import Vault
-from auralith.core.contracts import PreferenceScope
-from auralith.evaluation.suite import GATES, add_case, record_result
-from auralith.storage.db import Database
-from auralith.workers.reports import weekly_report, monthly_report, quarterly_report
-from auralith.workers.scheduler import Scheduler
+from wavedotz.memory.index import Index
+from wavedotz.memory.preferences import Preferences
+from wavedotz.memory.vault import Vault
+from wavedotz.core.contracts import PreferenceScope
+from wavedotz.evaluation.suite import GATES, add_case, record_result
+from wavedotz.storage.db import Database
+from wavedotz.workers.reports import weekly_report, monthly_report, quarterly_report
+from wavedotz.workers.scheduler import Scheduler
 
 
 def test_race_and_catchup(tmp_path: Path) -> None:

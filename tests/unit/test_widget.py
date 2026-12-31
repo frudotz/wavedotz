@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from auralith.widget import FACES, ICONS, NOTOPMOST, SHOW, TOPMOST, Widget, listening, place, recolor
+from wavedotz.widget import FACES, ICONS, NOTOPMOST, SHOW, TOPMOST, Widget, listening, place, recolor
 
 
 def test_panel_opens_under_icon_and_stays_on_screen():
@@ -95,12 +95,12 @@ def test_dead_service_is_noticed():
 def test_icons_are_shipped():
     from pathlib import Path
 
-    import auralith
-    assert all((Path(auralith.__file__).parent / "icons" / f"{n}.png").is_file() for n in ICONS)
+    import wavedotz
+    assert all((Path(wavedotz.__file__).parent / "icons" / f"{n}.png").is_file() for n in ICONS)
 
 
 def test_icon_takes_the_shades_of_the_theme():
-    from auralith.core.config import THEMES
+    from wavedotz.core.config import THEMES
     assert set(FACES) == set(THEMES)
     for theme, faces in FACES.items():
         for old, new in zip(FACES["mor"], faces):
@@ -133,7 +133,7 @@ def test_browser_without_a_window_is_ended_with_the_icon(widget):
 
 
 def test_browser_opens_when_the_small_window_cannot(tmp_path, monkeypatch):
-    from auralith import __main__ as cli, widget as module
+    from wavedotz import __main__ as cli, widget as module
     opened = []
 
     def broken(_):
@@ -145,7 +145,7 @@ def test_browser_opens_when_the_small_window_cannot(tmp_path, monkeypatch):
 
 
 def test_click_after_window_was_closed_opens_a_new_one(widget, monkeypatch, tmp_path):
-    from auralith import widget as module
+    from wavedotz import widget as module
     started = []
     monkeypatch.setattr(module, "browser", lambda: tmp_path / "msedge.exe")
     monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: started.append(a) or "yeni")
@@ -159,7 +159,7 @@ def test_click_after_window_was_closed_opens_a_new_one(widget, monkeypatch, tmp_
 
 
 def test_browser_that_refuses_to_end_is_not_abandoned(widget, monkeypatch):
-    from auralith import widget as module
+    from wavedotz import widget as module
 
     def slow(_):
         raise module.subprocess.TimeoutExpired("msedge", 3)
@@ -178,8 +178,8 @@ def ticking(widget, monkeypatch):
     widget.last_ping = float("inf")
     widget.root = SimpleNamespace(destroy=lambda: widget.closed.append(1), after=lambda *_: None)
     widget._asked, widget._paint = lambda: False, lambda: None
-    monkeypatch.setattr("auralith.widget.read_link", lambda _: widget.link)
-    monkeypatch.setattr("auralith.widget.listening", lambda _: True)
+    monkeypatch.setattr("wavedotz.widget.read_link", lambda _: widget.link)
+    monkeypatch.setattr("wavedotz.widget.listening", lambda _: True)
     return widget
 
 
@@ -208,7 +208,7 @@ def test_open_request_is_seen_once_and_old_ones_are_ignored(widget, tmp_path):
 
 def test_first_frame_keeps_the_visible_part_at_the_planned_size(widget):
     moved, w = [], widget.w
-    w.title, w.rect = lambda _: "Auralith", lambda _: (100, 200, 540, 960)
+    w.title, w.rect = lambda _: "Wavedotz", lambda _: (100, 200, 540, 960)
     w.page, w.cut = lambda _: (8, 31, 432, 752), lambda *_: True
     w.SetWindowPos = lambda *a: moved.append(a[2:6])
     widget.box = None
@@ -220,7 +220,7 @@ def test_first_frame_keeps_the_visible_part_at_the_planned_size(widget):
 
 
 def test_hide_button_on_the_page_hides_the_window(widget):
-    widget.w.title, widget.w.page = lambda _: "Auralith gizle", lambda _: None
+    widget.w.title, widget.w.page = lambda _: "Wavedotz gizle", lambda _: None
     widget._frame()
     assert not widget.shown
     widget.shown = True  # hemen yeniden açıldı, sayfa başlığını henüz düzeltmedi

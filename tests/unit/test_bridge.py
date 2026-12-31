@@ -1,6 +1,6 @@
 import pytest
 
-from auralith.daw import bridge
+from wavedotz.daw import bridge
 
 
 def test_install_backs_up_and_remove_spares_edited_files(tmp_path):

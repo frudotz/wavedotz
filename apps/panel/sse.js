@@ -137,7 +137,7 @@ function parseSeq(frameId, parsedData) {
 }
 
 /**
- * Streams a run's SSE endpoint using fetch() so X-Auralith-Token can be sent.
+ * Streams a run's SSE endpoint using fetch() so X-Wavedotz-Token can be sent.
  * Handles chunked UTF-8 boundaries, duplicate seq filtering, event: end termination,
  * and exponential backoff reconnection using ?after=<lastSeq>.
  */
@@ -166,7 +166,7 @@ export async function streamRunEvents({
       const sep = baseUrl.includes("?") ? "&" : "?";
       const url = `${baseUrl}${sep}after=${encodeURIComponent(String(lastSeq))}`;
       const headers = { Accept: "text/event-stream" };
-      if (token) headers["X-Auralith-Token"] = token;
+      if (token) headers["X-Wavedotz-Token"] = token;
 
       const response = await fetchImpl(url, { method: "GET", headers, signal });
       if (!response.ok) {

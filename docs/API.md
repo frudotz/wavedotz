@@ -1,13 +1,13 @@
 # Yerel API sözleşmesi (protokol 1)
 
-- Yalnız `127.0.0.1`. `/v1/health` dışındaki her `/v1` isteği `X-Auralith-Token` başlığı ister. Panel anahtarı `/#t=<anahtar>` parçasından okur.
+- Yalnız `127.0.0.1`. `/v1/health` dışındaki her `/v1` isteği `X-Wavedotz-Token` başlığı ister. Panel anahtarı `/#t=<anahtar>` parçasından okur.
 - Hata gövdesi: `{"error": {"code": "stale_revision", "message": "Türkçe açıklama"}}`. Kodlar: 401, 403, 404, 409, 422, 503.
 - Panel `health.protocol` değerini kendi sürümüyle karşılaştırır.
-- Tipler: `backend/auralith/core/contracts.py`, `backend/auralith/core/config.py`.
+- Tipler: `backend/wavedotz/core/contracts.py`, `backend/wavedotz/core/config.py`.
 
 | Method/path | İstek | Yanıt |
 |---|---|---|
-| GET /v1/health | | `{app:"auralith", version, protocol:1, bridge:{name, connected}}` |
+| GET /v1/health | | `{app:"wavedotz", version, protocol:1, bridge:{name, connected}}` |
 | GET /v1/status | | `{bridge:{name,connected}, providers:[{id,label,installed,signed_in}], project:Project\|null, active_run:Run\|null}` |
 | GET /v1/capabilities | | `{adapter, capabilities:{ad:{support,evidence,fallback}}, autonomous_allowed}` |
 | POST /v1/projects/sync | `{}` | Açık DAW projesini okur, gerekirse yeni revizyon açar: `Project` |
@@ -28,7 +28,7 @@
 | POST /v1/import/scan | `{roots:[yol]}` | İzinli klasörlerde FLP/WAV/MIDI envanteri |
 | POST /v1/import/card | `CardIn` (`services.py`): `{path, genre:[], status:"draft"\|"approved", rights:"unknown"\|"user_authorized", bpm, key, brief, comment, decisions, counterexamples}` | `{note, conflict}`; izinli klasördeki FLP/WAV/MIDI için referans notu |
 | POST /v1/projects/{id}/delete | `{confirm}` | `confirm:false` yalnız etkiyi döner, `true` siler: `{deleted, revisions, runs, files, bytes, feedback, preferences_affected, notes_kept}`; `notes_kept`: elle düzenlendiği için bırakılan notlar. Kullanıcının .flp dosyasına dokunmaz |
-| POST /v1/backup | `{}` | `{path}`; veritabanı, ayar ve notlar (.zip). Geri yükleme: `auralith --restore <zip>` |
+| POST /v1/backup | `{}` | `{path}`; veritabanı, ayar ve notlar (.zip). Geri yükleme: `wavedotz --restore <zip>` |
 | GET /v1/artifacts?project_id= | | `[Artifact]` |
 | GET /v1/artifacts/{id}/audio | | WAV. `<audio>` başlık gönderemediği için panel fetch + blob URL kullanır |
 | POST /v1/ab | `{a_artifact_id, b_artifact_id}` | `{a_gain_db, b_gain_db, target_lufs}`; seviye eşitleme için |

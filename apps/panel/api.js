@@ -77,7 +77,7 @@ export async function request(path, { method = "GET", body, auth = true, signal,
   const headers = { Accept: "application/json" };
   if (ifMatch) headers["If-Match"] = ifMatch;
   if (auth && authToken) {
-    headers["X-Auralith-Token"] = authToken;
+    headers["X-Wavedotz-Token"] = authToken;
   }
   const init = { method, headers, signal };
   if (body !== undefined) {
@@ -110,7 +110,7 @@ export async function request(path, { method = "GET", body, auth = true, signal,
 
 export async function fetchBlob(path, { signal } = {}) {
   const headers = {};
-  if (authToken) headers["X-Auralith-Token"] = authToken;
+  if (authToken) headers["X-Wavedotz-Token"] = authToken;
   let response;
   try {
     response = await fetch(path, { method: "GET", headers, signal });

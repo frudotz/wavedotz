@@ -4,8 +4,8 @@ import struct
 
 import pytest
 
-from auralith.library import ears, samples
-from auralith.providers.base import Completion, ProviderError
+from wavedotz.library import ears, samples
+from wavedotz.providers.base import Completion, ProviderError
 
 OGG = b"OggS" + bytes(22) + b"\1\3ses"  # tek sayfa, 3 bayt içerik
 DONE = {"summary": "Seçtim.", "operations": []}

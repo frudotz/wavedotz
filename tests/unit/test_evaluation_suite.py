@@ -1,9 +1,9 @@
 from pathlib import Path
 import pytest
 
-from auralith.core.errors import Invalid
-from auralith.storage.db import Database
-from auralith.evaluation.suite import (
+from wavedotz.core.errors import Invalid
+from wavedotz.storage.db import Database
+from wavedotz.evaluation.suite import (
     GATES, add_case, blind_pairs, compare, evaluate, record_result, weighted_score,
 )
 

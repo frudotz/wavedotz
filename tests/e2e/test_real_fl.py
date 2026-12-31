@@ -1,7 +1,7 @@
-"""Gerçek FL Studio testi. Yalnız adı 'auralith-test' ile başlayan, kaydedilmiş bir deneme projesinde yazar.
+"""Gerçek FL Studio testi. Yalnız adı 'wavedotz-test' ile başlayan, kaydedilmiş bir deneme projesinde yazar.
 
-AURALITH_TEST_FLP: proje dosyası. AURALITH_TEST_SAVE=1: deneme projesini test kaydeder.
-Çalıştırma: AURALITH_REAL_FL=1 uv run pytest tests/e2e -m real_fl -s
+WAVEDOTZ_TEST_FLP: proje dosyası. WAVEDOTZ_TEST_SAVE=1: deneme projesini test kaydeder.
+Çalıştırma: WAVEDOTZ_REAL_FL=1 uv run pytest tests/e2e -m real_fl -s
 """
 import os
 import time
@@ -9,23 +9,23 @@ from pathlib import Path
 
 import pytest
 
-from auralith.core.contracts import Budget, Mode, Proposal, RunRequest, Scope
-from auralith.daw import ops
-from auralith.daw.gateway import Gateway
-from auralith.locking import fl_writer
-from auralith.storage.db import Database
-from auralith.storage.store import Store
+from wavedotz.core.contracts import Budget, Mode, Proposal, RunRequest, Scope
+from wavedotz.daw import ops
+from wavedotz.daw.gateway import Gateway
+from wavedotz.locking import fl_writer
+from wavedotz.storage.db import Database
+from wavedotz.storage.store import Store
 
 pytestmark = [pytest.mark.real_fl,
-              pytest.mark.skipif(os.environ.get("AURALITH_REAL_FL") != "1", reason="gerçek FL Studio istenmedi")]
+              pytest.mark.skipif(os.environ.get("WAVEDOTZ_REAL_FL") != "1", reason="gerçek FL Studio istenmedi")]
 
 
 def save(daw):
-    """Yalnız AURALITH_TEST_SAVE=1 ile deneme projesini kaydeder. Üründe böyle bir yol yoktur."""
+    """Yalnız WAVEDOTZ_TEST_SAVE=1 ile deneme projesini kaydeder. Üründe böyle bir yol yoktur."""
     snap = daw.snapshot()
     if not snap.dirty:
         return
-    if os.environ.get("AURALITH_TEST_SAVE") != "1" or not Path(snap.path or "").name.startswith("auralith-test"):
+    if os.environ.get("WAVEDOTZ_TEST_SAVE") != "1" or not Path(snap.path or "").name.startswith("wavedotz-test"):
         pytest.fail("Deneme projesini Ctrl+S ile kaydet")
     daw._call("project.save")
     end = time.monotonic() + 10
@@ -37,11 +37,11 @@ def save(daw):
 
 @pytest.fixture
 def gw(tmp_path):
-    from auralith.daw.flmcp import FlMcpDaw
+    from wavedotz.daw.flmcp import FlMcpDaw
     held = fl_writer()
     if held is None:
-        pytest.fail("Önce çalışan Auralith'i kapat")
-    flp = os.environ.get("AURALITH_TEST_FLP")  # FL yeni kaydedilen projeyi listesine kapanınca yazar
+        pytest.fail("Önce çalışan Wavedotz'u kapat")
+    flp = os.environ.get("WAVEDOTZ_TEST_FLP")  # FL yeni kaydedilen projeyi listesine kapanınca yazar
     daw = store = None
     try:
         daw = FlMcpDaw(Path(flp) if flp else None)
@@ -49,7 +49,7 @@ def gw(tmp_path):
         if not daw.connected():
             pytest.fail("FL Studio köprüsüne bağlanılamadı")
         snap = daw.snapshot()
-        if not snap.path or not snap.title.casefold().startswith("auralith-test"):
+        if not snap.path or not snap.title.casefold().startswith("wavedotz-test"):
             pytest.fail(f"Açık proje deneme projesi değil: {snap.title!r}")
         save(daw)
         store = Store(Database(tmp_path / "a.db"), tmp_path)
@@ -108,8 +108,8 @@ def test_notes_reach_the_right_channel(gw):
 
 def test_load_effect_is_read_back(gw):
     """Efekt eklenir, geri okunur ve FL'nin geri alma geçmişiyle kaldırılır."""
-    from auralith.core.config import Config
-    from auralith.library.catalog import Catalog
+    from wavedotz.core.config import Config
+    from wavedotz.library.catalog import Catalog
     library = Catalog(Config)
     gw.daw.find_effect = library.effect_preset
     before = gw.daw.snapshot()

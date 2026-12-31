@@ -1,9 +1,9 @@
 import subprocess
 import sys
 
-from auralith import __main__ as cli
-from auralith import watcher, widget
-from auralith.core import config as cfg
+from wavedotz import __main__ as cli
+from wavedotz import watcher, widget
+from wavedotz.core import config as cfg
 
 
 def test_balloon_starts_once_per_fl_session():
@@ -14,7 +14,7 @@ def test_balloon_starts_once_per_fl_session():
 
 
 def test_watcher_stays_light():
-    code = "import sys, auralith.watcher, auralith.core.paths; print([m for m in ('pydantic', 'yaml', 'fastapi') if m in sys.modules])"
+    code = "import sys, wavedotz.watcher, wavedotz.core.paths; print([m for m in ('pydantic', 'yaml', 'fastapi') if m in sys.modules])"
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip() == "[]"
 
 
