@@ -121,3 +121,12 @@ def test_ai_tools_get_the_real_folder_when_windows_redirects_it(tmp_path):
     (tmp_path / "gercek").mkdir()
     _winapi.CreateJunction(str(tmp_path / "gercek"), str(tmp_path / "yonlenen"))
     assert Claude(tmp_path / "yonlenen").workdir() == (tmp_path / "gercek/work/claude").resolve()
+
+
+def test_broken_model_is_noticed_even_when_another_one_finishes_the_job(studio, github):
+    from auralith.providers.base import ProviderError
+    st = studio(TEMPO, {**FIXABLE, "cause": "Araç klasörünü göremiyor.", "user_fixable": False},
+                claude=FakeProvider(ProviderError(r"Claude Code: can't access C:\Users\Ada\work"), id="claude"))
+    st.s.engine.connected = lambda: ["agy", "claude"]
+    run = st.run("ritmi hızlandır")
+    assert run["status"] == "done" and "göremiyor" in said(st, run)[0]["message"] and "Ada" not in said(st, run)[0]["url"]

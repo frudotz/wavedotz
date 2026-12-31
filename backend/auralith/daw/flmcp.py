@@ -287,6 +287,7 @@ class FlMcpDaw:
         self._marks: dict[Path, int] = {}  # kopya -> o anki adım sayısı
         self._history: Any = None  # son adımımızdan sonra FL'nin geri alma geçmişi
         self._shown: dict[tuple[int, str], str] = {}  # eklediğimiz efektin FL'deki adı
+        self._kept: Path | None = None  # geri alma geçmişinin dosyası
         self._names: dict[str, list[str]] = {}  # plugin -> ayar adları
         self.fl_dir = fl_dir or fl_paths.install_dir()
         self.find_effect: Callable[[str, str], Path | None] = lambda name, record: None  # ad, kayıt -> .fst (Services bağlar)
@@ -299,6 +300,31 @@ class FlMcpDaw:
         self._copied: tuple[str, int, int] | None = None  # _base'in alındığı dosyanın izi
         self._lock = threading.RLock()
         self._probed = (float("-inf"), False)
+
+    def remember(self, file: Path) -> None:
+        """Geri alma geçmişini dosyada tutar: Auralith yeniden açılınca, FL hâlâ aynı oturumdaysa geri alınabilsin."""
+        self._kept = file
+        try:
+            d = json.loads(file.read_text(encoding="utf-8"))
+            if d["fl"] and d["fl"] == self.process():
+                shown = {(int(track), name): seen for track, name, seen in d["shown"]}
+                marks = {Path(k): int(v) for k, v in d["marks"].items()}
+                self._steps, self._marks, self._shown = list(d["steps"]), marks, shown
+                self._history, self._pid = d["history"], d["fl"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass  # geçmiş yoksa kaydedilmiş kopyalardan dönülür
+
+    def _keep(self) -> None:
+        if not self._kept:
+            return
+        try:
+            tmp = self._kept.with_suffix(".tmp")
+            tmp.write_text(json.dumps({
+                "fl": self._pid, "steps": self._steps, "marks": {str(k): v for k, v in self._marks.items()},
+                "shown": [[*k, v] for k, v in self._shown.items()], "history": self._history}), encoding="utf-8")
+            os.replace(tmp, self._kept)
+        except (OSError, TypeError, ValueError):
+            self._kept.unlink(missing_ok=True)  # yarım geçmişle geri dönülmesin
 
     def close(self) -> None:
         self.client.close()
@@ -425,6 +451,7 @@ class FlMcpDaw:
         self._marks.clear()
         self._shown.clear()
         self._history = self._base = self._copied = None
+        self._keep()
 
     def _same_project(self) -> None:
         name = self.window_name()
@@ -444,6 +471,7 @@ class FlMcpDaw:
                         self._history = self._call("project.undoHistory")
                     except DawError:
                         self._history = None
+                    self._keep()
 
     def _apply(self, op: Operation, notes: str | None) -> str | None:
         match op.type:
@@ -817,6 +845,7 @@ class FlMcpDaw:
             if not snap.path:  # dosya yok ya da bilinmiyor: geri dönüş bu oturumdaki adımlarla yapılır
                 state.write_text(snap.model_dump_json(), encoding="utf-8")
                 self._marks[state.resolve()] = len(self._steps)
+                self._keep()
                 return state
             src = Path(snap.path)
             before = _trace(src)
@@ -834,6 +863,7 @@ class FlMcpDaw:
             os.replace(tmp, out)
             state.write_text(snap.model_dump_json(), encoding="utf-8")
             self._marks[out.resolve()] = len(self._steps)
+            self._keep()
             self._base, self._copied = out, before
             return out
 
@@ -885,6 +915,7 @@ class FlMcpDaw:
                 self._call("patterns.rename", index=pattern, name="")  # boş ve adsız pattern FL'nin listesinden düşer
             del self._steps[mark:]
             self._marks = {k: v for k, v in self._marks.items() if v <= mark}
+            self._keep()
             now = self.snapshot()
 
             def differs(a: Any, b: Any) -> bool:  # okuma yuvarlaması kadar farkı biz yazmadık
